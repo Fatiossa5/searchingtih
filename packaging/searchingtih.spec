@@ -6,6 +6,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = collect_data_files("searchingtih")          # locales, rules.yaml, report templates, theme.qss
 hiddenimports = collect_submodules("searchingtih")  # algorithm/rule registries are imported by module
+# Report charts are rendered to SVG/PNG; these backends are imported lazily and missed by the analysis.
+hiddenimports += ["matplotlib.backends.backend_svg", "matplotlib.backends.backend_agg"]
 
 # Qt modules the app never uses; WebEngine alone is several hundred MB.
 excludes = [

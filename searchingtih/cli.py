@@ -55,6 +55,13 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--no-leakage", action="store_true", help="skip the leakage analysis")
     analyze.add_argument("--quiet", action="store_true", help="no progress output")
 
+    comp = sub.add_parser("compare", help="analyse several dataset folders and write a comparison report")
+    comp.add_argument("paths", nargs="+", help="two or more dataset root folders")
+    comp.add_argument("--out", help="report file (default: comparison_report.html in the current folder)")
+    comp.add_argument("--alias", action="append", default=[], help="class synonym, e.g. pedestrian=person (repeatable)")
+    comp.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE, help="report language")
+    comp.add_argument("--quiet", action="store_true", help="no progress output")
+
     sub.add_parser("algorithms", help="list available algorithms").add_argument(
         "--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE)
     return parser
@@ -127,6 +134,36 @@ def _analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _compare(args: argparse.Namespace) -> int:
+    from searchingtih.core.compare import DatasetSummary, compare
+    from searchingtih.core.options import CompareOptions
+    from searchingtih.core.pipeline import run_analysis
+    from searchingtih.report.compare_render import write_compare_report
+    from searchingtih.report.render import check_output_path
+
+    t = Translator(args.lang)
+    out = (Path(args.out) if args.out else Path.cwd() / "comparison_report.html").resolve()
+    check_output_path(out, [Path(p) for p in args.paths])
+    if not out.parent.is_dir() or out.is_dir():
+        raise SearchingtihError("output_not_writable", path=str(out))
+    aliases = {}
+    for item in args.alias:
+        name, _, target = item.partition("=")
+        if not name.strip() or not target.strip():
+            raise SearchingtihError("invalid_option", name="--alias", value=repr(item))
+        aliases[name.strip()] = target.strip()
+    options = CompareOptions(aliases=aliases)
+    config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # algorithms are not compared
+    summaries = []
+    for path in args.paths:
+        if not args.quiet:
+            print(f"  • {Path(path).name}", file=sys.stderr, flush=True)
+        summaries.append(DatasetSummary.from_result(run_analysis(path, config)))
+    write_compare_report(compare(summaries, options), out, args.lang)
+    print(t.t("compare.cli.done", path=str(out)))
+    return 0
+
+
 def _list_algorithms(args: argparse.Namespace) -> int:
     t = Translator(args.lang)
     for algorithm in list_algorithms():
@@ -150,7 +187,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         return run_gui()
     try:
-        return _analyze(args) if args.command == "analyze" else _list_algorithms(args)
+        handlers = {"analyze": _analyze, "compare": _compare, "algorithms": _list_algorithms}
+        return handlers[args.command](args)
     except SearchingtihError as exc:
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
         print(t.t("cli.error", message=t.t(exc.message_key, **exc.params)), file=sys.stderr)

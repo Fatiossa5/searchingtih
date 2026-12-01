@@ -525,5 +525,15 @@
   "finding.box_exceeds_image": "Box crossing the border",
   "finding.duplicate_box": "Exact duplicate box",
   "finding.near_duplicate_box": "Near-duplicate box",
-  "finding.conflicting_class_box": "Different class at the same place"
+  "finding.conflicting_class_box": "Different class at the same place",
+  "gui.nav.compare": "Compare",
+  "gui.compare.note": "Select analyzed datasets. Classes are matched by name (case, spaces, '_' and '-' are ignored); enter synonyms for classes named differently.",
+  "gui.compare.aliases": "Synonyms",
+  "gui.compare.aliases_hint": "e.g. pedestrian=person, motorbike=motorcycle",
+  "gui.compare.run": "Compare",
+  "gui.compare.report": "Comparison report",
+  "gui.compare.empty": "No comparison yet. Analyze and select at least two datasets.",
+  "gui.compare.needs_analysis": "Analyze this dataset first.",
+  "gui.compare.matrix_needs_three": "The difference matrix is shown for three or more datasets.",
+  "gui.error.no_comparison": "Run a comparison first."
 }

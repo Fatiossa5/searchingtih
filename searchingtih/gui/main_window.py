@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, Q
 
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
 from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ResultsPage, ValidationPage,
                                                 choose_report_path, show_error)
@@ -22,11 +23,12 @@ from searchingtih.gui.state import AppState
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
 from searchingtih.gui.logs import LOG_FILE
+from searchingtih.report.compare_render import write_compare_report
 from searchingtih.report.render import check_output_path, write_report
 
 #: Sidebar entries (page key → i18n key), in the reference order.
 NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
-       ("results", "gui.nav.results"), ("reports", "gui.nav.reports"))
+       ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
 
 
@@ -57,7 +59,7 @@ class MainWindow(QMainWindow):
         self.state.datasets_changed.connect(self._refresh_dataset_list)
         self.state.language_changed.connect(self._build)
         self.resize(1500, 950)
-        self._page_index = 2   # start on "Algorithms", like the reference
+        self._page_index = 2   # start on "Algorithms", like the reference (index in NAV)
         self._build()
 
     # ------------------------------------------------------------------ UI
@@ -85,8 +87,11 @@ class MainWindow(QMainWindow):
         self.datasets_page.analyze_requested.connect(self.start_analysis)
         self.reports_page = ReportsPage(self.state, self.t)
         self.reports_page.report_requested.connect(self.create_report)
+        self.compare_page = ComparePage(self.state, self.t)
+        self.compare_page.error.connect(lambda exc: show_error(self, self.t, exc))
+        self.compare_page.report_requested.connect(self.create_compare_report)
         for page in (self.datasets_page, ValidationPage(self.state, self.t), self.dashboard,
-                     ResultsPage(self.state, self.t), self.reports_page):
+                     ResultsPage(self.state, self.t), self.compare_page, self.reports_page):
             self.pages.addWidget(_scrolled(page))
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -273,6 +278,28 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.state.set_config(dialog.result_config)
             self.state.set_language(dialog.result_language)
+
+    def create_compare_report(self) -> None:
+        """Write the current comparison as an HTML report."""
+        result = self.state.comparison
+        if result is None:
+            show_error(self, self.t, ("gui.error.no_comparison", {}))
+            return
+        path = choose_report_path(self, self.t, "comparison_report.html")
+        if path is None:
+            return
+        try:
+            check_output_path(path, [d.path for d in self.state.datasets])
+            write_compare_report(result, path, self.state.language)
+        except SearchingtihError as exc:
+            show_error(self, self.t, exc)
+            return
+        except OSError:
+            show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
+            return
+        self.reports_page.add_history(path)
+        self._status(self.t("gui.status.report_written", path=str(path)))
+        webbrowser.open(path.resolve().as_uri())
 
     def remove_dataset(self) -> None:
         """Remove the selected dataset unless it is being analyzed."""

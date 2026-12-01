@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t("compare.title") }}</title>
+{% include "_style.html.j2" %}
+</head>
+<body>
+{% from "_macros.html.j2" import render_table with context %}
+<div class="layout">
+<nav>
+  <div class="brand">Searching<span>tih</span></div>
+  <div class="ds">{{ t("compare.title") }}</div>
+  <a href="#datasets">{{ t("compare.datasets") }}</a>
+  <a href="#classes">{{ t("compare.class_map") }}</a>
+  <a href="#share">{{ t("compare.class_share") }}</a>
+  <a href="#divergence">{{ t("compare.divergence") }}</a>
+  <a href="#size">{{ t("compare.size") }}</a>
+  <a href="#issues">{{ t("compare.issues") }}</a>
+</nav>
+<main>
+  <h1>{{ t("compare.title") }}</h1>
+  <div class="meta">{{ created }} · Searchingtih {{ version }}</div>
+  <section id="datasets"><h2>{{ t("compare.datasets") }}</h2>{{ render_table(overview) }}</section>
+  <section id="classes"><h2>{{ t("compare.class_map") }}</h2><p class="muted">{{ t("compare.class_map_note") }}</p>{{ render_table(class_map) }}</section>
+  <section id="share"><h2>{{ t("compare.class_share") }}</h2><div class="chart">{{ share_chart }}</div>{{ render_table(share) }}</section>
+  <section id="divergence"><h2>{{ t("compare.divergence") }}</h2><p class="muted">{{ t("report.split_tests_note") }}</p>
+    {% if divergence_chart %}<div class="grid2"><div class="chart">{{ divergence_chart }}</div></div>{% endif %}{{ render_table(divergence) }}</section>
+  <section id="size"><h2>{{ t("compare.size") }}</h2>{{ render_table(size) }}</section>
+  <section id="issues"><h2>{{ t("compare.issues") }}</h2>
+    {% if issues %}<div class="panel"><ul>{% for i in issues %}<li>{{ i }}</li>{% endfor %}</ul></div>{% else %}<p class="muted">{{ t("report.none") }}</p>{% endif %}
+  </section>
+  <p class="muted" style="margin-top:48px">{{ t("report.footer") }}</p>
+</main>
+</div>
+</body>
+</html>

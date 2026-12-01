@@ -525,5 +525,15 @@
   "finding.box_exceeds_image": "Görselden taşan kutu",
   "finding.duplicate_box": "Birebir tekrar eden kutu",
   "finding.near_duplicate_box": "Neredeyse aynı kutu",
-  "finding.conflicting_class_box": "Aynı yerde farklı sınıf"
+  "finding.conflicting_class_box": "Aynı yerde farklı sınıf",
+  "gui.nav.compare": "Karşılaştır",
+  "gui.compare.note": "Analiz edilmiş veri setlerini seçin. Sınıflar adlarıyla eşlenir (büyük/küçük harf, boşluk, '_' ve '-' farkları yok sayılır); farklı adlandırılmış sınıflar için eş anlamlı girin.",
+  "gui.compare.aliases": "Eş anlamlılar",
+  "gui.compare.aliases_hint": "ör. pedestrian=person, motorbike=motorcycle",
+  "gui.compare.run": "Karşılaştır",
+  "gui.compare.report": "Karşılaştırma raporu",
+  "gui.compare.empty": "Henüz karşılaştırma yok. En az iki veri setini analiz edip seçin.",
+  "gui.compare.needs_analysis": "Önce bu veri setini analiz edin.",
+  "gui.compare.matrix_needs_three": "Farklılık matrisi üç veya daha fazla veri setinde gösterilir.",
+  "gui.error.no_comparison": "Önce bir karşılaştırma yapın."
 }

@@ -43,6 +43,8 @@ class AppState(QObject):
         self.config = config or AnalysisConfig()
         self.language = language
         self.report_history: list[Path] = []
+        self.comparison = None            # ComparisonResult of the Compare page
+        self.compare_aliases = ""
 
     def current_entry(self) -> DatasetEntry | None:
         """The selected dataset, if any."""
@@ -76,7 +78,8 @@ class AppState(QObject):
             self.current_changed.emit()
 
     def notify_entry_changed(self) -> None:
-        """Call after an entry's status or result changed."""
+        """Call after an entry's status or result changed (a comparison is then outdated)."""
+        self.comparison = None
         self.datasets_changed.emit()
         self.current_changed.emit()
 

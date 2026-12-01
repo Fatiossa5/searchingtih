@@ -35,6 +35,7 @@ class AppState(QObject):
     current_changed = Signal()
     config_changed = Signal()
     language_changed = Signal()
+    history_changed = Signal()
 
     def __init__(self, config: AnalysisConfig | None = None, language: str = "tr") -> None:
         super().__init__()

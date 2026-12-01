@@ -84,3 +84,26 @@ def test_window_saves_on_close_and_reanalyses_on_start(settings: QSettings, make
         time.sleep(0.02)
     assert window.state.current_entry().result is not None
     window.close()
+
+
+def test_window_saves_every_change_without_close(settings: QSettings, tmp_path: Path, monkeypatch) -> None:
+    """A forced kill (no closeEvent) must not lose datasets, settings or report history."""
+    import matplotlib
+    matplotlib.use("QtAgg")
+    from searchingtih.gui import main_window
+    monkeypatch.setattr(main_window, "show_error", lambda *a: None)
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    window = main_window.MainWindow(settings=settings)
+    window.state.add_dataset(a)
+    window.state.add_dataset(b)
+    window.state.set_config(window.state.config.replace(
+        algorithms=AlgorithmSelection(enabled=("kmeans",), params={"kmeans": {"k": 5}})))
+    window.reports_page.add_history(tmp_path / "r.html")
+    restored = restore_state(settings)          # no window.close(): simulates Task Manager / crash
+    assert [e.path for e in restored.datasets] == [a.resolve(), b.resolve()]
+    assert restored.config.algorithms.enabled == ("kmeans",)
+    assert restored.report_history == [tmp_path / "r.html"]
+    window.state.remove_current()               # removing a dataset is saved at once as well
+    assert len(restore_state(settings).datasets) == 1
+    window.runner.shutdown()

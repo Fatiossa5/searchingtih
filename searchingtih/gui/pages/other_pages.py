@@ -195,6 +195,7 @@ class ReportsPage(QWidget):
     def add_history(self, path: Path) -> None:
         self.state.report_history.insert(0, path)
         self.history.insertItem(0, QListWidgetItem(str(path)))
+        self.state.history_changed.emit()
 
 
 def choose_report_path(parent: QWidget, t: Translate, default_name: str) -> Path | None:

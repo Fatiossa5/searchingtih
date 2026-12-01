@@ -68,11 +68,16 @@ class MainWindow(QMainWindow):
 
     def __init__(self, state: AppState | None = None, settings: QSettings | None = None,
                  analyze_on_start: bool = False) -> None:
-        """``settings``: where the session is saved on close (None = not saved, e.g. in tests).
+        """``settings``: where the session is saved on every change and on close (None = not saved,
+        e.g. in tests), so a forced kill or crash loses nothing.
         ``analyze_on_start``: analyse the selected (restored) dataset once the window is shown."""
         super().__init__()
         self.state = state or AppState()
         self.settings = settings
+        if settings is not None:
+            for signal in (self.state.datasets_changed, self.state.current_changed, self.state.config_changed,
+                           self.state.language_changed, self.state.history_changed):
+                signal.connect(lambda: save_state(settings, self.state))
         app = QApplication.instance()
         if app is not None:
             install_wheel_guard(app)

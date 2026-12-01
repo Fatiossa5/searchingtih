@@ -407,6 +407,8 @@
   "gui.card.classes": "Classes",
   "gui.card.bad_lines": "Invalid lines",
   "gui.card.objects": "Objects (boxes)",
+  "gui.results.share_donut": "Share (donut)",
+  "gui.results.count_bars": "Object count (bars)",
   "gui.card.recommendations": "Recommendations",
   "gui.dashboard.selection": "Algorithm Selection",
   "gui.dashboard.parameters": "Parameters",

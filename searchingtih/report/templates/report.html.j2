@@ -79,6 +79,7 @@
   <section id="distribution">
     <h2>{{ t("report.section.distribution") }}</h2>
     <h3>{{ t("report.class_distribution") }}</h3>
+    <div class="chart">{{ distribution.class_donut }}</div>
     <div class="chart">{{ distribution.class_chart }}</div>
     {{ render_table(distribution.class_table) }}
     {% if distribution.imbalance %}

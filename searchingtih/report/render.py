@@ -187,6 +187,7 @@ class _Builder:
         flagged.insert(0, "name", [self.class_name(i) for i in flagged["class_id"]])
         flagged["split"] = flagged["split"].map(lambda s: self.t(f"split.{s}"))
         result = {
+            "class_donut": svg_markup(charts.class_donut(d.class_boxes, self.names, self.splits, self.t)),
             "class_chart": svg_markup(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
             "class_table": self.table(boxes, {"name": "report.col.class",
                                               **{s: f"report.col.objects_in.{s}" for s in self.splits},

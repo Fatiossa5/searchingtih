@@ -120,6 +120,60 @@ def class_distribution(class_boxes: pd.DataFrame, names: Sequence[str], splits: 
     return _finish(fig)
 
 
+#: Donut charts show at most this many named classes (fixed categorical slots); the rest is "other".
+MAX_SLICES = 7
+#: Classes below this share (%) of all objects are folded into "other" in donut charts.
+MIN_SLICE_PCT = 2.0
+
+
+def class_donut(class_boxes: pd.DataFrame, names: Sequence[str], splits: Sequence[str], t: Translate,
+                theme: ChartTheme = LIGHT) -> Figure:
+    """Class shares as one donut per split (same class → same color in every ring).
+
+    The largest classes (at most ``MAX_SLICES``, each ≥ ``MIN_SLICE_PCT`` % of all objects) get
+    the categorical slots in fixed order; every other class is summed into one gray "other" slice.
+    """
+    table = class_boxes[list(splits)].astype(float)
+    totals = table.sum(axis=1).sort_values(ascending=False, kind="stable")
+    grand = float(totals.sum())
+    keep = [int(c) for c, v in totals.items() if grand > 0 and 100.0 * v / grand >= MIN_SLICE_PCT][:MAX_SLICES]
+    rest = [c for c in table.index if int(c) not in keep]
+    labels = [label(names[c]) if c < len(names) else str(c) for c in keep]
+    colors = list(theme.categorical[:len(keep)])
+    if rest:
+        labels.append(f"{t('report.other')} ({len(rest)})")
+        colors.append(theme.axis)
+    fig = Figure(figsize=(max(3.4, 2.9 * len(splits)), 3.9), dpi=100, facecolor=theme.surface, layout="constrained")
+    axes = fig.subplots(1, max(1, len(splits)), squeeze=False)[0]
+    wedges = []
+    for ax, split in zip(axes, splits):
+        values = [float(table.at[c, split]) for c in keep] + ([float(table.loc[rest, split].sum())] if rest else [])
+        total = sum(values)
+        ax.set_facecolor(theme.surface)
+        if total <= 0:
+            ax.pie([1], colors=[theme.grid], radius=1.0, wedgeprops={"width": 0.36, "edgecolor": theme.surface})
+        else:
+            wedges, _, autotexts = ax.pie(
+                values, colors=colors, startangle=90, counterclock=False, radius=1.0, pctdistance=0.82,
+                autopct=lambda pct: f"{pct:.0f}%" if pct >= 6 else "",
+                wedgeprops={"width": 0.36, "edgecolor": theme.surface, "linewidth": 2})
+            for i, text in enumerate(autotexts):   # gray "other" slice: ink text; colored slices: surface text
+                other = bool(rest) and i == len(autotexts) - 1
+                text.set_color(theme.ink if other else (theme.surface if theme.name == "light" else theme.page))
+                text.set_fontsize(7.5)
+                text.set_fontweight("bold")
+        ax.text(0, 0.1, f"{int(total):,}".replace(",", " "), ha="center", va="center", fontsize=12,
+                fontweight="bold", color=theme.ink)
+        ax.text(0, -0.18, t(f"split.{split}"), ha="center", va="center", fontsize=8, color=theme.ink_secondary)
+        ax.set_aspect("equal")
+    if wedges:
+        legend = fig.legend(wedges, labels, loc="outside lower center", ncol=min(4, len(labels)), frameon=False,
+                            fontsize=8, handlelength=1.0, columnspacing=1.2)
+        for text in legend.get_texts():
+            text.set_color(theme.ink_secondary)
+    return _finish(fig)
+
+
 def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
     """Share of images (%) with N objects: grouped bars per count (discrete values), one series per split."""
     fig, ax = _figure(theme)

@@ -61,9 +61,13 @@ class ResultsPage(QWidget):
 
     def _distribution_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.class_distribution"))
+        self.class_tabs = QTabWidget()
+        self.class_donut = ChartView(self.t("gui.dashboard.no_result"))
         self.class_chart = ChartView(self.t("gui.dashboard.no_result"))
-        self.class_chart.setMinimumHeight(320)
-        layout.addWidget(self.class_chart, 1)
+        self.class_tabs.addTab(self.class_donut, self.t("gui.results.share_donut"))
+        self.class_tabs.addTab(self.class_chart, self.t("gui.results.count_bars"))
+        self.class_tabs.setMinimumHeight(360)
+        layout.addWidget(self.class_tabs, 1)
         return frame
 
     def _algorithm_panel(self) -> QWidget:
@@ -112,7 +116,7 @@ class ResultsPage(QWidget):
         empty = f"<p style='color:#8b939c'>{html.escape(t('gui.dashboard.no_result'))}</p>"
         self.recommendations.setHtml(empty)
         self.model.setHtml(empty)
-        for chart in (self.class_chart, self.findings_chart, self.heatmap, self.sizes, self.per_image):
+        for chart in (self.class_donut, self.class_chart, self.findings_chart, self.heatmap, self.sizes, self.per_image):
             chart.set_placeholder(t("gui.dashboard.no_result"))
         self.duration_chart.set_placeholder("")
         self.results_table.fill([], [])
@@ -126,9 +130,9 @@ class ResultsPage(QWidget):
         self.card_classes.set(t("gui.card.classes"), str(result.dataset.num_classes))
         self.card_bad.set(t("gui.card.bad_lines"), _number(result.validation.n_bad_lines))
         self.card_recs.set(t("gui.card.recommendations"), str(len(result.recommendations)))
-        self.class_chart.set_figure(charts.class_distribution(result.distribution.class_boxes,
-                                                              result.dataset.class_names,
-                                                              list(result.dataset.splits), t, DARK))
+        class_boxes, names, splits = result.distribution.class_boxes, result.dataset.class_names, list(result.dataset.splits)
+        self.class_donut.set_figure(charts.class_donut(class_boxes, names, splits, t, DARK))
+        self.class_chart.set_figure(charts.class_distribution(class_boxes, names, splits, t, DARK))
 
     def _show_algorithms(self, result) -> None:
         t = self.t

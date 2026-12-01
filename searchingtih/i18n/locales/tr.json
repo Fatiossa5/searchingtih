@@ -407,6 +407,8 @@
   "gui.card.classes": "Sınıf sayısı",
   "gui.card.bad_lines": "Hatalı satır",
   "gui.card.objects": "Nesne (kutu)",
+  "gui.results.share_donut": "Pay (halka)",
+  "gui.results.count_bars": "Nesne sayısı (çubuk)",
   "gui.card.recommendations": "Öneri",
   "gui.dashboard.selection": "Algoritma Seçimi",
   "gui.dashboard.parameters": "Parametreler",

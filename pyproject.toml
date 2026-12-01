@@ -48,7 +48,7 @@ include = ["searchingtih*"]
 "searchingtih.i18n" = ["locales/*.json"]
 "searchingtih.core.advisor" = ["rules.yaml"]
 "searchingtih.report" = ["templates/*.j2"]
-"searchingtih.gui" = ["theme.qss"]
+"searchingtih.gui" = ["theme.qss", "assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

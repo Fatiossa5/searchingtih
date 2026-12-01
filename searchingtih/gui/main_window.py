@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 import webbrowser
+from importlib import resources
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -33,6 +34,16 @@ from searchingtih.report.render import check_output_path, write_report
 NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
+
+
+def _asset(name: str) -> QPixmap:
+    """A picture shipped in ``searchingtih/gui/assets`` (null pixmap if missing)."""
+    return QPixmap(str(resources.files("searchingtih.gui").joinpath("assets", name)))
+
+
+def app_icon() -> QIcon:
+    """Window / taskbar icon (the logo's mark)."""
+    return QIcon(_asset("icon.png"))
 
 
 def _dot(color: str) -> QIcon:
@@ -68,6 +79,7 @@ class MainWindow(QMainWindow):
         self.runner.failed.connect(self._on_failed)
         self.state.datasets_changed.connect(self._refresh_dataset_list)
         self.state.language_changed.connect(self._build)
+        self.setWindowIcon(app_icon())
         self.resize(1500, 950)
         self._page_index = 2   # start on "Algorithms", like the reference (index in NAV)
         self._build()
@@ -135,8 +147,16 @@ class MainWindow(QMainWindow):
         side.setFixedWidth(250)
         layout = QVBoxLayout(side)
         layout.setContentsMargins(0, 20, 0, 16)
-        logo = QLabel("▮▮▯ Searchingtih")
-        logo.setObjectName("appTitle")
+        logo = QLabel()
+        picture = _asset("logo.png")
+        if picture.isNull():
+            logo.setText("Searchingtih")
+            logo.setObjectName("appTitle")
+        else:
+            ratio = self.devicePixelRatioF()
+            picture = picture.scaledToWidth(int(220 * ratio), Qt.TransformationMode.SmoothTransformation)
+            picture.setDevicePixelRatio(ratio)
+            logo.setPixmap(picture)
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(logo)
         layout.addSpacing(18)

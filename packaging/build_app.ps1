@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root ".venv\Scripts\python.exe"
 
-& $python -m pip install --quiet "pyinstaller>=6.16"
+& $python -m pip install --quiet "pyinstaller>=6.16" "pillow>=10"   # Pillow: .ico conversion only
 & $python -m PyInstaller --noconfirm --clean `
     --distpath (Join-Path $root "dist") `
     --workpath (Join-Path $root "build") `

@@ -17,6 +17,15 @@ excludes = [
     "PySide6.QtDataVisualization", "tkinter", "pytest",
 ]
 
+# Executable icon: the app icon (searchingtih/gui/assets/icon.png) converted to .ico with Pillow.
+# Pillow is a build-time dependency only (installed by build_app.ps1); the app itself never uses it.
+from PIL import Image
+
+icon_file = os.path.join(workpath, "searchingtih.ico")
+os.makedirs(workpath, exist_ok=True)
+Image.open(os.path.join(SPECPATH, "..", "searchingtih", "gui", "assets", "icon.png")).save(
+    icon_file, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+
 a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],
     pathex=[os.path.join(SPECPATH, "..")],
@@ -32,5 +41,6 @@ exe = EXE(
     exclude_binaries=True,
     name="Searchingtih",
     console=False,
+    icon=icon_file,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Searchingtih")

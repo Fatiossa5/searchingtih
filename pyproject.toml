@@ -32,12 +32,16 @@ gui = ["PySide6>=6.5"]
 umap = ["umap-learn>=0.5"]
 dev = ["pytest>=7.4"]
 
+[project.scripts]
+searchingtih = "searchingtih.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["searchingtih*"]
 
 [tool.setuptools.package-data]
 "searchingtih.i18n" = ["locales/*.json"]
 "searchingtih.core.advisor" = ["rules.yaml"]
+"searchingtih.report" = ["templates/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

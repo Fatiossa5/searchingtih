@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t("report.title") }} — {{ dataset }}</title>
+<style>
+  :root {
+    --page: {{ theme.page }}; --surface: {{ theme.surface }}; --ink: {{ theme.ink }};
+    --ink-2: {{ theme.ink_secondary }}; --grid: {{ theme.grid }}; --axis: {{ theme.axis }};
+    --accent: {{ theme.accent }}; --error: #dc3c3d; --warning: #b77a00; --info: #2370cd;
+    --border: rgba(11,11,11,0.10);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+  nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+        padding: 24px 16px; border-right: 1px solid var(--border); background: var(--surface); }
+  nav .brand { font-weight: 700; font-size: 16px; margin-bottom: 4px; }
+  nav .brand span { color: var(--accent); }
+  nav .ds { color: var(--ink-2); font-size: 12px; margin-bottom: 20px; overflow-wrap: anywhere; }
+  nav a { display: block; color: var(--ink); text-decoration: none; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+  nav a:hover { background: var(--page); color: var(--accent); }
+  main { padding: 32px 40px 80px; max-width: 1180px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 44px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 15px; margin: 26px 0 10px; color: var(--ink); }
+  .meta { color: var(--ink-2); font-size: 13px; margin-bottom: 24px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card .label { color: var(--ink-2); font-size: 12px; }
+  .card .value { font-size: 26px; font-weight: 650; margin-top: 2px; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+  .assume { border-left: 4px solid var(--accent); }
+  .assume ul { margin: 6px 0 0; padding-left: 20px; }
+  .rec { border-left: 4px solid var(--info); }
+  .rec.error { border-left-color: var(--error); }
+  .rec.warning { border-left-color: var(--warning); }
+  .rec .head { display: flex; gap: 10px; align-items: baseline; }
+  .badge { font-size: 11px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
+  .badge.error { color: var(--error); } .badge.warning { color: var(--warning); } .badge.info { color: var(--info); }
+  .rec .msg { font-weight: 600; }
+  .rec .why { color: var(--ink-2); margin-top: 6px; }
+  .rec .why b { color: var(--ink); font-weight: 600; }
+  details { margin-top: 8px; } summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  details ul { margin: 6px 0 0; padding-left: 20px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .disclaimer { background: #fff8e6; border: 1px solid #f2d48a; border-radius: 10px; padding: 12px 16px; margin: 12px 0; }
+  code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  pre { background: var(--page); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--ink-2); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--surface); }
+  td.file { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+  .scroll { max-height: 460px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .more { color: var(--ink-2); font-size: 12px; margin: 6px 2px; }
+  .chart { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px; margin: 10px 0; overflow-x: auto; }
+  .chart svg { max-width: 100%; height: auto; display: block; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .small-title { font-size: 12px; color: var(--ink-2); text-align: center; margin: 2px 0 4px; }
+  .muted { color: var(--ink-2); }
+  @media print { nav { display: none; } .layout { display: block; } .scroll { max-height: none; overflow: visible; } }
+</style>
+</head>
+<body>
+{% macro render_table(tbl, file_columns=()) %}
+  {% if tbl and tbl.rows %}
+  <div class="scroll"><table>
+    <thead><tr>{% for h in tbl.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in tbl.rows %}<tr>{% for cell in row %}<td{% if loop.index0 in file_columns %} class="file"{% endif %}>{{ cell }}</td>{% endfor %}</tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% if tbl.more %}<div class="more">{{ t("report.more_rows", count=tbl.more) }}</div>{% endif %}
+  {% else %}
+  <p class="muted">{{ t("report.none") }}</p>
+  {% endif %}
+{% endmacro %}
+<div class="layout">
+<nav>
+  <div class="brand">Searching<span>tih</span></div>
+  <div class="ds">{{ dataset }}</div>
+  <a href="#summary">{{ t("report.section.summary") }}</a>
+  <a href="#recommendations">{{ t("report.section.recommendations") }}</a>
+  <a href="#model">{{ t("report.section.model") }}</a>
+  <a href="#distribution">{{ t("report.section.distribution") }}</a>
+  <a href="#geometry">{{ t("report.section.geometry") }}</a>
+  <a href="#validation">{{ t("report.section.validation") }}</a>
+  {% if leakage %}<a href="#leakage">{{ t("report.section.leakage") }}</a>{% endif %}
+  {% if algorithms %}<a href="#algorithms">{{ t("report.section.algorithms") }}</a>{% endif %}
+</nav>
+<main>
+  <h1>{{ t("report.title") }}</h1>
+  <div class="meta">{{ dataset }} · {{ created }} · Searchingtih {{ version }}</div>
+
+  <section id="summary">
+    <div class="cards">
+      {% for label, value in summary.cards %}<div class="card"><div class="label">{{ label }}</div><div class="value">{{ value }}</div></div>{% endfor %}
+    </div>
+    <div class="panel assume">
+      <b>{{ t("report.assumptions") }}</b>
+      <ul>{% for item in assumptions %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+    <h3>{{ t("report.splits") }}</h3>
+    {{ render_table(summary.splits) }}
+  </section>
+
+  <section id="recommendations">
+    <h2>{{ t("report.section.recommendations") }}</h2>
+    {% if not recommendations %}<p class="muted">{{ t("report.no_recommendations") }}</p>{% endif %}
+    {% for group in recommendations %}
+      <h3>{{ group.title }}</h3>
+      {% for rec in group["items"] %}
+      <div class="panel rec {{ rec.severity }}">
+        <div class="head"><span class="badge {{ rec.severity }}">{{ rec.icon }} {{ rec.severity_label }}</span><span class="msg">{{ rec.message }}</span></div>
+        <div class="why"><b>{{ t("report.why") }}</b> {{ rec.reason }}</div>
+        {% if rec.files %}
+        <details><summary>{{ t("report.related_files", count=rec.files|length + rec.more_files) }}</summary>
+          <ul>{% for f in rec.files %}<li>{{ f }}</li>{% endfor %}</ul>
+          {% if rec.more_files %}<div class="more">{{ t("report.more_rows", count=rec.more_files) }}</div>{% endif %}
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+    {% endfor %}
+  </section>
+
+  <section id="model">
+    <h2>{{ t("model.title") }}</h2>
+    {% if model %}
+      <div class="disclaimer">{{ model.disclaimer }}</div>
+      <div class="grid2">
+        <div class="panel"><table>{% for k, v in model.rows %}<tr><th>{{ k }}</th><td><code>{{ v }}</code></td></tr>{% endfor %}</table></div>
+        <div class="panel"><b>{{ t("report.model.command") }}</b><pre>{{ model.command }}</pre></div>
+      </div>
+      <h3>{{ t("report.model.reasons") }}</h3>
+      <div class="panel"><ul>{% for r in model.reasons %}<li>{{ r }}</li>{% endfor %}</ul></div>
+    {% else %}<p class="muted">{{ t("report.none") }}</p>{% endif %}
+  </section>
+
+  <section id="distribution">
+    <h2>{{ t("report.section.distribution") }}</h2>
+    <h3>{{ t("report.class_distribution") }}</h3>
+    <div class="chart">{{ distribution.class_chart }}</div>
+    {{ render_table(distribution.class_table) }}
+    {% if distribution.imbalance %}
+      <h3>{{ t("report.imbalance_title") }}</h3>
+      <div class="panel"><ul>{% for i in distribution.imbalance %}<li><b>{{ i.split }}:</b> {{ i.text }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    {% if distribution.tests %}<h3>{{ t("report.split_tests") }}</h3><p class="muted">{{ t("report.split_tests_note") }}</p>{{ render_table(distribution.tests) }}{% endif %}
+    {% if distribution.consistency %}<h3>{{ t("report.consistency") }}</h3>{{ render_table(distribution.consistency) }}{% endif %}
+    <h3>{{ t("report.per_image") }}</h3>
+    <div class="chart">{{ distribution.per_image_chart }}</div>
+    {{ render_table(distribution.per_image_table) }}
+    {% if distribution.cooccurrence_chart %}<h3>{{ t("report.cooccurrence") }}</h3><div class="chart">{{ distribution.cooccurrence_chart }}</div>{% endif %}
+  </section>
+
+  <section id="geometry">
+    <h2>{{ t("report.section.geometry") }}</h2>
+    <h3>{{ t("report.heatmap") }}</h3>
+    <div class="grid2"><div class="chart">{{ geometry.heatmap }}</div></div>
+    {% if geometry.class_heatmaps %}
+      <h3>{{ t("report.class_heatmaps") }}</h3>
+      <div class="grid3">{% for name, svg in geometry.class_heatmaps %}<div class="chart"><div class="small-title">{{ name }}</div>{{ svg }}</div>{% endfor %}</div>
+    {% endif %}
+    <h3>{{ t("report.area_hist") }}</h3><div class="chart">{{ geometry.area_chart }}</div>
+    <h3>{{ t("report.aspect_hist") }}</h3><div class="chart">{{ geometry.aspect_chart }}</div>
+    <h3>{{ t("report.sml") }}</h3>
+    {% if geometry.sml_chart %}<div class="chart">{{ geometry.sml_chart }}</div>{% endif %}
+    {{ render_table(geometry.sml_table) }}
+    <h3>{{ t("report.position") }}</h3>{{ render_table(geometry.position_table) }}
+    <h3>{{ t("report.edges") }}</h3>{{ render_table(geometry.edges_table) }}
+  </section>
+
+  <section id="validation">
+    <h2>{{ t("report.section.validation") }}</h2>
+    <h3>{{ t("report.findings") }}</h3>{{ render_table(validation.findings, (1,)) }}
+    <h3>{{ t("report.issues") }}</h3>{{ render_table(validation.issues, (1,)) }}
+  </section>
+
+  {% if leakage %}
+  <section id="leakage">
+    <h2>{{ t("report.section.leakage") }}</h2>
+    <p class="muted">{{ t("report.leakage_note") }}</p>
+    {{ render_table(leakage.pairs) }}
+    <h3>{{ t("report.leakage_groups") }}</h3>{{ render_table(leakage.groups, (3,)) }}
+    {% if leakage.names %}<h3>{{ t("report.same_names") }}</h3>{{ render_table(leakage.names, (0,)) }}{% endif %}
+  </section>
+  {% endif %}
+
+  {% if algorithms %}
+  <section id="algorithms">
+    <h2>{{ t("report.section.algorithms") }}</h2>
+    {{ render_table(algorithms.table) }}
+    <div class="grid2">
+      <div class="chart"><div class="small-title">{{ t("report.axis.findings") }}</div>{{ algorithms.findings_chart }}</div>
+      <div class="chart"><div class="small-title">{{ t("report.axis.seconds") }}</div>{{ algorithms.duration_chart }}</div>
+    </div>
+    {% for d in algorithms.details %}
+      <h3>{{ d.name }}</h3>
+      {% if d.summary %}<p class="muted">{% for k, v in d.summary %}{{ k }}: <b>{{ v }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      {% if d.chart %}<div class="grid2"><div class="chart">{{ d.chart }}</div></div>{% endif %}
+      {% for title, tbl in d.tables %}<div class="small-title" style="text-align:left">{{ title }}</div>{{ render_table(tbl) }}{% endfor %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <p class="muted" style="margin-top:48px">{{ t("report.footer") }}</p>
+</main>
+</div>
+</body>
+</html>

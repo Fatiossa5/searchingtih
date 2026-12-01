@@ -1,0 +1,317 @@
+"""Self-contained HTML report (works offline: inline CSS and SVG charts, no external resources)."""
+
+from __future__ import annotations
+
+import io
+import math
+from pathlib import Path
+from typing import Any
+
+import matplotlib
+import numpy as np
+import pandas as pd
+from jinja2 import Environment, PackageLoader, select_autoescape
+from markupsafe import Markup
+
+from searchingtih.core.issues import Issue
+from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.i18n import Translator
+from searchingtih.report import charts
+from searchingtih.report.theme import LIGHT
+
+matplotlib.rcParams["svg.fonttype"] = "none"   # keep text as text (smaller, selectable)
+matplotlib.rcParams["font.family"] = "sans-serif"
+
+#: Long tables are cut to this many rows (the rest is summarized as "and N more").
+MAX_ROWS = 200
+MAX_FILES_PER_REC = 20
+MAX_CLASS_HEATMAPS = 6
+SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
+
+
+def _svg(fig) -> Markup:
+    """Serialize a Figure as inline SVG (matplotlib escapes all text it writes)."""
+    buffer = io.StringIO()
+    fig.savefig(buffer, format="svg", facecolor=fig.get_facecolor(),
+                metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
+    svg = buffer.getvalue()
+    return Markup(svg[svg.find("<svg"):])
+
+
+def _fmt(value: Any, digits: int = 1) -> str:
+    """Human-friendly number formatting for tables."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return "–"
+    if isinstance(value, (bool, np.bool_)):
+        return "✓" if value else ""
+    if isinstance(value, (int, np.integer)):
+        return f"{int(value):,}".replace(",", " ")
+    if isinstance(value, (float, np.floating)):
+        if math.isinf(value):
+            return "∞"
+        return f"{float(value):,.{digits}f}".replace(",", " ")
+    return str(value)
+
+
+class _Builder:
+    """Collects report sections from an :class:`AnalysisResult`."""
+
+    def __init__(self, result: AnalysisResult, language: str) -> None:
+        self.r = result
+        self.tr = Translator(language)
+        self.names = result.dataset.class_names
+        self.splits = list(result.dataset.splits)
+
+    def t(self, key: str, **params: Any) -> str:
+        return self.tr.t(key, **params)
+
+    def class_name(self, class_id: int) -> str:
+        return self.names[class_id] if 0 <= class_id < len(self.names) else f"#{class_id}"
+
+    def issue_text(self, issue: Issue) -> str:
+        params = dict(issue.params)
+        if issue.split:
+            params.setdefault("split", self.t(f"split.{issue.split}"))
+        return self.t(issue.message_key, **params)
+
+    def table(self, frame: pd.DataFrame, columns: dict[str, str], limit: int = MAX_ROWS) -> dict[str, Any]:
+        """Render-ready table: translated headers, formatted cells, truncation note."""
+        shown = frame.head(limit)
+        rows = [[_fmt(row[c]) for c in columns] for _, row in shown.iterrows()]
+        return {"headers": [self.t(h) for h in columns.values()], "rows": rows,
+                "more": max(0, len(frame) - limit)}
+
+    # ----------------------------------------------------------------------------- sections
+    def summary(self) -> dict[str, Any]:
+        r = self.r
+        return {
+            "cards": [
+                (self.t("report.card.images"), _fmt(r.dataset.num_label_files)),
+                (self.t("report.card.objects"), _fmt(int(r.validation.valid_mask.sum()))),
+                (self.t("report.card.classes"), _fmt(r.dataset.num_classes)),
+                (self.t("report.card.bad_lines"), _fmt(r.validation.n_bad_lines)),
+                (self.t("report.card.dropped"), _fmt(len(r.validation.dropped_file_ids))),
+                (self.t("report.card.recommendations"), _fmt(len(r.recommendations))),
+            ],
+            "splits": self.table(
+                r.distribution.split_summary.reset_index().assign(split=lambda d: d["split"].map(lambda s: self.t(f"split.{s}"))),
+                {"split": "report.col.split", "files": "report.col.images", "background_files": "report.col.background",
+                 "boxes": "report.col.objects", "file_pct": "report.col.images_pct", "box_pct": "report.col.objects_pct"}),
+        }
+
+    def assumptions(self) -> list[str]:
+        r, g = self.r, self.r.geometry
+        items = []
+        if g.resolution_assumed:
+            items.append(self.t("report.assume.resolution_default", width=g.image_width, height=g.image_height))
+        else:
+            items.append(self.t("report.assume.resolution_given", width=g.image_width, height=g.image_height))
+        items.append(self.t("report.assume.train_scale", imgsz=r.config.geometry.train_imgsz,
+                            width=round(g.train_width), height=round(g.train_height)))
+        items.append(self.t("report.assume.balancing", method_key=f"balance.method.{r.config.advisor.balancing_target}"))
+        items.append(self.t("report.assume.coco_bbox"))
+        items.append(self.t("report.assume.labels_only"))
+        return items
+
+    def recommendations(self) -> list[dict[str, Any]]:
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for rec in self.r.recommendations:
+            groups.setdefault(rec.category, []).append({
+                "severity": rec.severity.value, "icon": SEVERITY_ICON[rec.severity.value],
+                "severity_label": self.t(f"severity.{rec.severity.value}"),
+                "message": self.t(rec.message_key, **rec.params), "reason": self.t(rec.reason_key, **rec.params),
+                "files": list(rec.files[:MAX_FILES_PER_REC]), "more_files": max(0, rec.n_files - len(rec.files[:MAX_FILES_PER_REC])),
+            })
+        return [{"title": self.t(f"rec.category.{c}"), "items": items} for c, items in groups.items()]
+
+    def model(self) -> dict[str, Any] | None:
+        advice = self.r.model_advice
+        if advice is None:
+            return None
+        rows = [(self.t("report.model.model"), advice.model), (self.t("report.model.imgsz"), str(advice.imgsz))]
+        if advice.imgsz_alternatives:
+            rows.append((self.t("report.model.imgsz_alt"), ", ".join(map(str, advice.imgsz_alternatives))))
+        rows.append((self.t("report.model.batch"),
+                     str(advice.batch) if advice.batch else f"{advice.batch_range[0]}–{advice.batch_range[1]} (batch=-1)"))
+        rows.append((self.t("report.model.epochs"), f"{advice.epochs[0]}–{advice.epochs[1]}"))
+        rows.append((self.t("report.model.patience"), str(advice.patience)))
+        for name, value in advice.settings.items():
+            rows.append((name, str(value)))
+        command = (f"yolo detect train model={advice.model} data=data.yaml imgsz={advice.imgsz} "
+                   f"batch={advice.batch if advice.batch else -1} epochs={advice.epochs[1]} patience={advice.patience}"
+                   + "".join(f" {k}={v}" for k, v in advice.settings.items()))
+        return {"rows": rows, "reasons": [self.t(f"model.reason.{r.code}", **r.params) for r in advice.reasons],
+                "command": command, "disclaimer": self.t("model.disclaimer")}
+
+    def distribution(self) -> dict[str, Any]:
+        d = self.r.distribution
+        boxes = d.class_boxes.copy()
+        boxes.insert(0, "name", [self.class_name(i) for i in boxes.index])
+        imbalance = [{"split": self.t(f"split.{k}") if k != "all" else self.t("report.all"),
+                      "text": self.t("report.imbalance", ratio=v.ratio, max_class=self.class_name(v.max_class_id),
+                                     max_count=v.max_count, min_class=self.class_name(v.min_class_id), min_count=v.min_count)}
+                     for k, v in d.imbalance.items() if v is not None]
+        tests = pd.DataFrame([{"split": self.t(f"split.{s.split}"), "p": s.p_value, "js": s.js_distance,
+                               "v": s.cramers_v, "level": self.t(f"report.shift.{s.level}"),
+                               "low": 100 * s.low_expected_frac} for s in d.split_tests.values()])
+        flagged = d.consistency[d.consistency["flagged"] | d.consistency["missing"] | d.consistency["absent_in_train"]].copy()
+        flagged.insert(0, "name", [self.class_name(i) for i in flagged["class_id"]])
+        flagged["split"] = flagged["split"].map(lambda s: self.t(f"split.{s}"))
+        result = {
+            "class_chart": _svg(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
+            "class_table": self.table(boxes, {"name": "report.col.class", **{s: f"split.{s}" for s in self.splits},
+                                              "all": "report.all"}),
+            "imbalance": imbalance,
+            "tests": self.table(tests, {"split": "report.col.split", "p": "report.col.p_value", "js": "report.col.js",
+                                        "v": "report.col.cramers_v", "level": "report.col.shift",
+                                        "low": "report.col.low_expected"}) if len(tests) else None,
+            "consistency": self.table(flagged, {"name": "report.col.class", "split": "report.col.split",
+                                                "train_pct": "report.col.train_pct", "split_pct": "report.col.split_pct",
+                                                "missing": "report.col.missing", "absent_in_train": "report.col.absent",
+                                                "flagged": "report.col.flagged"}) if len(flagged) else None,
+            "per_image_chart": _svg(charts.boxes_per_image(d.boxes_per_image_hist, self.splits, self.t)),
+            "per_image_table": self.table(d.boxes_per_image.reset_index().assign(split=lambda x: x["split"].map(lambda s: self.t(f"split.{s}"))),
+                                          {"split": "report.col.split", "mean": "report.col.mean", "median": "report.col.median",
+                                           "p95": "report.col.p95", "max": "report.col.max"}),
+        }
+        if not d.cooccurrence.empty and len(d.cooccurrence) > 1:
+            result["cooccurrence_chart"] = _svg(charts.cooccurrence(d.cooccurrence, self.names, self.t))
+        return result
+
+    def geometry(self) -> dict[str, Any]:
+        g = self.r.geometry
+        names_col = lambda frame: frame.assign(name=[self.class_name(i) for i in frame.index])
+        top_classes = g.size_buckets.sort_values("n", ascending=False).index[:MAX_CLASS_HEATMAPS]
+        heatmaps = [(self.class_name(int(c)), _svg(charts.center_heatmap(g.class_heatmaps[int(c)], self.t, size=2.4)))
+                    for c in top_classes if int(c) in g.class_heatmaps]
+        area = g.histograms["area_px"]
+        aspect = g.histograms["aspect"]
+        opts = self.r.config.geometry
+        return {
+            "heatmap": _svg(charts.center_heatmap(g.heatmap, self.t)),
+            "class_heatmaps": heatmaps,
+            "area_chart": _svg(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
+                                                    reference_lines=(opts.small_area_px, opts.medium_area_px))),
+            "aspect_chart": _svg(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
+                                                      reference_lines=(1.0,))),
+            "sml_chart": _svg(charts.size_buckets(g.train_size_buckets, self.names, self.t)) if len(g.train_size_buckets) else None,
+            "sml_table": self.table(names_col(g.train_size_buckets), {
+                "name": "report.col.class", "n": "report.col.objects", "small_pct": "report.size.small_pct",
+                "medium_pct": "report.size.medium_pct", "large_pct": "report.size.large_pct", "tiny": "report.col.tiny"}),
+            "edges_table": self.table(names_col(g.edges), {
+                "name": "report.col.class", "n": "report.col.objects", "touching_pct": "report.col.touching_pct",
+                "exceeding": "report.col.exceeding"}),
+            "position_table": self.table(names_col(g.position).assign(
+                half=lambda f: f["dominant_half"].map(lambda h: self.t(f"half.{h}") if isinstance(h, str) else "–")), {
+                "name": "report.col.class", "top_pct": "report.col.top_pct", "bottom_pct": "report.col.bottom_pct",
+                "left_pct": "report.col.left_pct", "right_pct": "report.col.right_pct",
+                "center_pct": "report.col.center_pct", "half": "report.col.dominant", "biased": "report.col.biased"}),
+        }
+
+    def validation(self) -> dict[str, Any]:
+        v = self.r.validation
+        findings = v.findings.copy()
+        findings["message"] = [self.t(f"issue.{c}", related_line=rl if rl is not pd.NA else "", value=val,
+                                      class_id=cid) for c, rl, val, cid in
+                               zip(findings["code"].astype(str), findings["related_line"], findings["value"], findings["class_id"])]
+        findings["severity_label"] = findings["severity"].astype(str).map(lambda s: self.t(f"severity.{s}"))
+        issues = pd.DataFrame([{"severity": self.t(f"severity.{i.severity.value}"), "file": i.file or "",
+                                "line": i.line or "", "message": self.issue_text(i)}
+                               for i in sorted(self.r.issues, key=lambda i: -i.severity.rank)])
+        return {
+            "findings": self.table(findings, {"severity_label": "report.col.severity", "file": "report.col.file",
+                                              "line": "report.col.line", "message": "report.col.message"}),
+            "issues": self.table(issues, {"severity": "report.col.severity", "file": "report.col.file",
+                                          "line": "report.col.line", "message": "report.col.message"}) if len(issues) else None,
+        }
+
+    def leakage(self) -> dict[str, Any] | None:
+        leak = self.r.leakage
+        if leak is None:
+            return None
+        pairs = leak.pairs.assign(level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
+                                  a=lambda f: f["a"].map(lambda s: self.t(f"split.{s}")),
+                                  b=lambda f: f["b"].map(lambda s: self.t(f"split.{s}")))
+        groups = leak.groups[leak.groups["cross_split"]].assign(
+            level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
+            split=lambda f: f["split"].map(lambda s: self.t(f"split.{s}")))
+        return {
+            "pairs": self.table(pairs, {"level": "report.col.level", "a": "report.col.split_a", "b": "report.col.split_b",
+                                        "files": "report.col.files", "high_confidence": "report.col.high_conf",
+                                        "b_pct": "report.col.b_pct"}),
+            "groups": self.table(groups, {"level": "report.col.level", "group_id": "report.col.group",
+                                          "split": "report.col.split", "file": "report.col.file",
+                                          "n_boxes": "report.col.objects", "high_confidence": "report.col.high_conf"}),
+            "names": self.table(leak.name_matches, {"key": "report.col.file", "splits": "report.col.splits"})
+            if len(leak.name_matches) else None,
+        }
+
+    def algorithms(self) -> dict[str, Any] | None:
+        results = self.r.algorithms
+        if not results:
+            return None
+        rows, labels, findings, durations, details = [], [], [], [], []
+        for res in results:
+            name = self.t(f"algo.{res.algorithm}.name")
+            status = self.t(f"error.{res.error}", **res.error_params) if res.error else ""
+            rows.append({"name": name, "desc": self.t(f"algo.{res.algorithm}.desc"), "findings": res.n_findings,
+                         "finding": self.t(f"algo.{res.algorithm}.finding"), "duration": res.duration_s,
+                         "sampled": self.t("report.sampled", used=res.n_used, total=res.sampled_from) if res.sampled_from else "",
+                         "status": status})
+            labels.append(name)
+            findings.append(res.n_findings)
+            durations.append(round(res.duration_s, 2))
+            if res.ok:
+                details.append(self._algorithm_detail(res, name))
+        table = pd.DataFrame(rows)
+        return {
+            "table": self.table(table, {"name": "report.col.algorithm", "desc": "report.col.description",
+                                        "findings": "report.col.findings", "finding": "report.col.finding_meaning",
+                                        "duration": "report.col.duration", "sampled": "report.col.sampled",
+                                        "status": "report.col.status"}),
+            "findings_chart": _svg(charts.algorithm_bars(labels, findings, self.t("report.axis.findings"), self.t)),
+            "duration_chart": _svg(charts.algorithm_bars(labels, durations, self.t("report.axis.seconds"), self.t)),
+            "details": details,
+        }
+
+    def _algorithm_detail(self, res, name: str) -> dict[str, Any]:
+        """Per-algorithm tables (and a chart where useful), class ids replaced by names."""
+        detail: dict[str, Any] = {"name": name, "tables": [], "chart": None}
+        for table_name, frame in res.tables.items():
+            frame = frame.copy()
+            for column in ("class_id", "top_class", "dominant_class"):
+                if column in frame.columns:
+                    frame[column] = [self.class_name(int(c)) if int(c) >= 0 else "–" for c in frame[column]]
+            columns = {c: f"report.algo_col.{c}" for c in frame.columns if c not in ("x", "y")}
+            if table_name != "points":
+                detail["tables"].append((self.t(f"report.algo_table.{table_name}"), self.table(frame, columns, 50)))
+        if res.algorithm == "kmeans":
+            detail["chart"] = _svg(charts.anchors_scatter(res.tables["anchors"], self.t))
+        elif "points" in res.tables:
+            detail["chart"] = _svg(charts.embedding_scatter(res.tables["points"], self.splits, self.t))
+        detail["summary"] = [(self.t(f"report.algo_summary.{k}"), _fmt(v, 3)) for k, v in res.summary.items()]
+        return detail
+
+
+def render_html(result: AnalysisResult, language: str = "tr") -> str:
+    """Render the full report as one self-contained HTML string."""
+    builder = _Builder(result, language)
+    env = Environment(loader=PackageLoader("searchingtih.report", "templates"),
+                      autoescape=select_autoescape(["html", "j2"]), trim_blocks=True, lstrip_blocks=True)
+    template = env.get_template("report.html.j2")
+    return template.render(
+        t=builder.t, lang=builder.tr.language, dataset=result.dataset.name,
+        created=result.created_at, version=result.tool_version,
+        assumptions=builder.assumptions(), summary=builder.summary(),
+        recommendations=builder.recommendations(), model=builder.model(),
+        distribution=builder.distribution(), geometry=builder.geometry(),
+        validation=builder.validation(), leakage=builder.leakage(), algorithms=builder.algorithms(),
+        theme=LIGHT,
+    )
+
+
+def write_report(result: AnalysisResult, path: str | Path, language: str = "tr") -> Path:
+    """Render and write the report as UTF-8; returns the written path."""
+    path = Path(path)
+    path.write_text(render_html(result, language), encoding="utf-8")
+    return path

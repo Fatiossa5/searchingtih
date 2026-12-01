@@ -1,0 +1,218 @@
+"""Chart builders shared by the HTML report and the GUI.
+
+Every function returns a :class:`matplotlib.figure.Figure` built with the object-oriented API
+(no ``pyplot`` global state), so the same figure can be saved as SVG for the report or embedded
+in a Qt canvas. Labels come from the caller's translator; nothing is hard-coded.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+import numpy as np
+import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.figure import Figure
+
+from searchingtih.report.theme import LIGHT, ChartTheme
+
+#: ``t(key, **params) -> str`` translator function.
+Translate = Callable[..., str]
+#: Bar charts show at most this many classes; the rest are summed into "other".
+MAX_BARS = 25
+#: Co-occurrence heatmaps show at most this many classes.
+MAX_MATRIX = 20
+
+
+def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple[Figure, object]:
+    fig = Figure(figsize=(width, height), dpi=100, facecolor=theme.surface)
+    ax = fig.add_subplot(1, 1, 1)
+    ax.set_facecolor(theme.surface)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(theme.axis)
+    ax.tick_params(colors=theme.ink_secondary, labelsize=8.5, length=0)
+    ax.grid(True, color=theme.grid, linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.xaxis.label.set_color(theme.ink_secondary)
+    ax.yaxis.label.set_color(theme.ink_secondary)
+    return fig, ax
+
+
+def _legend(ax, theme: ChartTheme) -> None:
+    """One-row legend above the plot area (never covers data)."""
+    count = len(ax.get_legend_handles_labels()[0])
+    legend = ax.legend(frameon=False, fontsize=8.5, loc="lower left", bbox_to_anchor=(0.0, 1.0),
+                       ncol=max(1, count), borderaxespad=0.2, handlelength=1.2, columnspacing=1.2)
+    for text in legend.get_texts():
+        text.set_color(theme.ink_secondary)
+
+
+def _finish(fig: Figure) -> Figure:
+    fig.tight_layout()
+    return fig
+
+
+def _top_rows(table: pd.DataFrame, value_column: str, limit: int, other_label: str) -> pd.DataFrame:
+    """Largest ``limit`` rows by ``value_column``; the remainder summed into one 'other' row."""
+    ordered = table.sort_values(value_column, ascending=False, kind="stable")
+    if len(ordered) <= limit:
+        return ordered
+    head, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
+    other = pd.DataFrame([rest.sum(numeric_only=True)], index=[other_label])
+    return pd.concat([head, other])
+
+
+def class_distribution(class_boxes: pd.DataFrame, names: Sequence[str], splits: Sequence[str], t: Translate,
+                       theme: ChartTheme = LIGHT) -> Figure:
+    """Objects per class, one horizontal bar group per class and one series per split."""
+    table = class_boxes[list(splits)].copy()
+    table.index = [names[i] if i < len(names) else str(i) for i in table.index]
+    table["_total"] = table.sum(axis=1)
+    table = _top_rows(table, "_total", MAX_BARS, t("report.other")).iloc[::-1]
+    height = max(2.6, 0.32 * len(table) * max(1, len(splits)) ** 0.5 + 1.0)
+    fig, ax = _figure(theme, 7.0, height)
+    y = np.arange(len(table))
+    bar = 0.8 / max(1, len(splits))
+    for i, split in enumerate(splits):
+        # First split on top of each group so the bar order matches the legend order.
+        ax.barh(y + ((len(splits) - 1) / 2 - i) * bar, table[split].to_numpy(), height=bar * 0.9,
+                color=theme.split_color(i), label=t(f"split.{split}"))
+    ax.set_yticks(y, table.index, fontsize=8.5, color=theme.ink)
+    ax.set_xlabel(t("report.axis.objects"))
+    ax.grid(axis="y", visible=False)
+    if len(splits) > 1:
+        _legend(ax, theme)
+    return _finish(fig)
+
+
+def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """Share of images (%) with N objects, one line per split (shares make splits comparable)."""
+    fig, ax = _figure(theme)
+    for i, split in enumerate(splits):
+        if split not in hist.columns or hist[split].sum() == 0:
+            continue
+        share = 100.0 * hist[split] / hist[split].sum()
+        ax.plot(hist.index.to_numpy(), share.to_numpy(), color=theme.split_color(i), linewidth=2,
+                marker="o", markersize=3, label=t(f"split.{split}"))
+    ax.set_xlabel(t("report.axis.objects_per_image"))
+    ax.set_ylabel(t("report.axis.images_pct"))
+    if len(splits) > 1:
+        _legend(ax, theme)
+    return _finish(fig)
+
+
+def center_heatmap(heatmap: np.ndarray, t: Translate, theme: ChartTheme = LIGHT, size: float = 3.6) -> Figure:
+    """Box-center density on the image plane (row 0 = image top)."""
+    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface)
+    ax = fig.add_subplot(1, 1, 1)
+    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    image = ax.imshow(heatmap, cmap=cmap, extent=(0, 1, 1, 0), interpolation="nearest", aspect="equal")
+    ax.set_xticks([0, 0.5, 1]), ax.set_yticks([0, 0.5, 1])
+    ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
+    for spine in ax.spines.values():
+        spine.set_color(theme.axis)
+    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
+    bar.outline.set_edgecolor(theme.axis)
+    bar.set_label(t("report.axis.boxes"), color=theme.ink_secondary, fontsize=8.5)
+    return _finish(fig)
+
+
+def log_histogram(counts: np.ndarray, edges: np.ndarray, xlabel: str, t: Translate,
+                  theme: ChartTheme = LIGHT, reference_lines: Sequence[float] = ()) -> Figure:
+    """Single-series histogram on a log x-axis (areas, aspect ratios); optional reference lines."""
+    fig, ax = _figure(theme, 7.0, 3.0)
+    widths = np.diff(edges)
+    ax.bar(edges[:-1], counts, width=widths, align="edge", color=theme.accent, edgecolor=theme.surface, linewidth=0.6)
+    ax.set_xscale("log")
+    for value in reference_lines:
+        ax.axvline(value, color=theme.ink_secondary, linewidth=1, linestyle="--")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(t("report.axis.boxes"))
+    return _finish(fig)
+
+
+def size_buckets(buckets: pd.DataFrame, names: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """Small / medium / large share per class as 100 % stacked bars (ordinal blue steps)."""
+    table = buckets.copy()
+    table.index = [names[i] if i < len(names) else str(i) for i in table.index]
+    table = table.sort_values("n", ascending=False, kind="stable").head(MAX_BARS).iloc[::-1]
+    fig, ax = _figure(theme, 7.0, max(2.4, 0.3 * len(table) + 1.0))
+    y = np.arange(len(table))
+    left = np.zeros(len(table))
+    steps = (theme.sequential[3], theme.sequential[7], theme.sequential[11])
+    for bucket, color in zip(("small", "medium", "large"), steps):
+        values = table[f"{bucket}_pct"].to_numpy(dtype=float)
+        ax.barh(y, values, left=left, height=0.7, color=color, edgecolor=theme.surface, linewidth=1.5,
+                label=t(f"report.size.{bucket}"))
+        left += values
+    ax.set_yticks(y, table.index, fontsize=8.5, color=theme.ink)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel(t("report.axis.boxes_pct"))
+    ax.grid(axis="y", visible=False)
+    _legend(ax, theme)
+    return _finish(fig)
+
+
+def cooccurrence(matrix: pd.DataFrame, names: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """Images containing both classes (most frequent classes only)."""
+    order = np.argsort(-np.diag(matrix.to_numpy()), kind="stable")[:MAX_MATRIX]
+    sub = matrix.iloc[order, order]
+    labels = [names[i] if i < len(names) else str(i) for i in sub.index]
+    size = max(3.6, 0.32 * len(labels) + 1.8)
+    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface)
+    ax = fig.add_subplot(1, 1, 1)
+    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    image = ax.imshow(sub.to_numpy(), cmap=cmap, interpolation="nearest")
+    ax.set_xticks(range(len(labels)), labels, rotation=60, ha="right", fontsize=7.5, color=theme.ink)
+    ax.set_yticks(range(len(labels)), labels, fontsize=7.5, color=theme.ink)
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
+    bar.outline.set_edgecolor(theme.axis)
+    bar.set_label(t("report.axis.images"), color=theme.ink_secondary, fontsize=8.5)
+    return _finish(fig)
+
+
+def algorithm_bars(labels: Sequence[str], values: Sequence[float], xlabel: str, t: Translate,
+                   theme: ChartTheme = LIGHT) -> Figure:
+    """One horizontal bar per algorithm (findings or duration; one measure per chart)."""
+    fig, ax = _figure(theme, 7.0, max(2.0, 0.38 * len(labels) + 0.9))
+    y = np.arange(len(labels))[::-1]
+    ax.barh(y, values, height=0.6, color=theme.accent)
+    for yi, value in zip(y, values):
+        ax.text(value, yi, f"  {value:g}", va="center", fontsize=8, color=theme.ink_secondary)
+    ax.set_yticks(y, labels, fontsize=8.5, color=theme.ink)
+    ax.set_xlabel(xlabel)
+    ax.grid(axis="y", visible=False)
+    ax.margins(x=0.15)
+    return _finish(fig)
+
+
+def embedding_scatter(points: pd.DataFrame, splits: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """2-D image map colored by split (three series at most: all-pairs-safe slots)."""
+    fig, ax = _figure(theme, 6.0, 4.6)
+    for i, split in enumerate(splits):
+        sub = points[points["split"] == split]
+        if len(sub):
+            ax.scatter(sub["x"], sub["y"], s=9, color=theme.split_color(i), alpha=0.75, linewidths=0,
+                       label=t(f"split.{split}"))
+    ax.set_xticks([]), ax.set_yticks([])
+    ax.grid(False)
+    _legend(ax, theme)
+    return _finish(fig)
+
+
+def anchors_scatter(anchors: pd.DataFrame, t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """K-Means anchor sizes (pixels at training scale); marker area ∝ share of boxes."""
+    fig, ax = _figure(theme, 5.0, 4.0)
+    sizes = 30 + 8 * anchors["share_pct"].to_numpy()
+    ax.scatter(anchors["width_px"], anchors["height_px"], s=sizes, color=theme.accent,
+               edgecolors=theme.surface, linewidths=2)
+    ax.set_xlabel(t("report.axis.width_px"))
+    ax.set_ylabel(t("report.axis.height_px"))
+    return _finish(fig)

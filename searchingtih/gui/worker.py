@@ -1,0 +1,100 @@
+"""Background analysis: runs :func:`run_analysis` in a QThread so the window never freezes."""
+
+from __future__ import annotations
+
+import logging
+import traceback
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QThread, Signal
+
+from searchingtih.core.config import AnalysisConfig
+from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.pipeline import AnalysisResult, run_analysis
+from searchingtih.core.progress import STAGES, CancelToken, ProgressEvent
+
+logger = logging.getLogger(__name__)
+
+#: Share of the overall progress bar per stage (algorithms dominate on large datasets).
+STAGE_WEIGHTS = {"load": 0.30, "validate": 0.10, "distribution": 0.05, "geometry": 0.05,
+                 "leakage": 0.05, "algorithms": 0.40, "advise": 0.05}
+
+
+def overall_fraction(event: ProgressEvent) -> float:
+    """Map a stage event to the overall progress in [0, 1]."""
+    done = sum(STAGE_WEIGHTS[s] for s in STAGES[:STAGES.index(event.stage)])
+    return min(1.0, done + STAGE_WEIGHTS[event.stage] * event.fraction)
+
+
+class _Job(QObject):
+    """Lives in the worker thread; reports through signals only."""
+
+    progress = Signal(str, float, str)      # stage, overall fraction, detail
+    finished = Signal(object)                # AnalysisResult
+    failed = Signal(str, dict)               # error message key, params
+
+    def __init__(self, path: Path, config: AnalysisConfig, token: CancelToken) -> None:
+        super().__init__()
+        self.path, self.config, self.token = path, config, token
+
+    def run(self) -> None:
+        try:
+            result = run_analysis(self.path, self.config, should_cancel=self.token,
+                                  progress=lambda e: self.progress.emit(e.stage, overall_fraction(e), e.detail))
+        except SearchingtihError as exc:
+            self.failed.emit(exc.message_key, dict(exc.params))
+        except Exception as exc:  # noqa: BLE001 - never crash the UI; details go to the log
+            logger.error("Unexpected analysis error:\n%s", traceback.format_exc())
+            self.failed.emit("gui.error.unexpected", {"reason": type(exc).__name__})
+        else:
+            self.finished.emit(result)
+
+
+class AnalysisRunner(QObject):
+    """Starts one analysis at a time and forwards its signals to the UI thread."""
+
+    progress = Signal(str, float, str)
+    finished = Signal(object)
+    failed = Signal(str, dict)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._thread: QThread | None = None
+        self._job: _Job | None = None
+        self._token: CancelToken | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None
+
+    def start(self, path: Path, config: AnalysisConfig) -> None:
+        """Run the analysis in a new thread; ignored while another one runs."""
+        if self.busy:
+            return
+        self._token = CancelToken()
+        self._thread = QThread()
+        self._job = _Job(path, config, self._token)
+        self._job.moveToThread(self._thread)
+        self._thread.started.connect(self._job.run)
+        self._job.progress.connect(self.progress)
+        self._job.finished.connect(self._on_finished)
+        self._job.failed.connect(self._on_failed)
+        self._thread.start()
+
+    def cancel(self) -> None:
+        if self._token is not None:
+            self._token.cancel()
+
+    def _cleanup(self) -> None:
+        if self._thread is not None:
+            self._thread.quit()
+            self._thread.wait()
+        self._thread = self._job = self._token = None
+
+    def _on_finished(self, result: AnalysisResult) -> None:
+        self._cleanup()
+        self.finished.emit(result)
+
+    def _on_failed(self, key: str, params: dict) -> None:
+        self._cleanup()
+        self.failed.emit(key, params)

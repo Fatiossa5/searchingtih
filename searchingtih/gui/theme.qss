@@ -1,0 +1,56 @@
+/* Searchingtih dark theme — follows docs/ui_reference.png (near-black panels, cyan accent). */
+* { font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: #e6e8eb; }
+QMainWindow, QWidget#root { background: #08090b; }
+QWidget#topBar { background: #050607; border-bottom: 1px solid #16191d; }
+QLabel#appTitle { color: #3bc4db; font-size: 15px; font-weight: 600; }
+QWidget#sidebar { background: #0b0d10; border-right: 1px solid #16191d; }
+QLabel#sectionTitle { color: #c9ced4; font-size: 15px; font-weight: 600; }
+QLabel#muted { color: #8b939c; font-size: 12px; }
+QFrame#panel { background: #0f1216; border: 1px solid #1b1f25; border-radius: 10px; }
+QFrame#card { background: #0b0e11; border: 1px solid #22272e; border-radius: 10px; }
+QLabel#cardLabel { color: #8b939c; font-size: 12px; }
+QLabel#cardValue { color: #f2f4f6; font-size: 26px; font-weight: 650; }
+
+QPushButton { background: #14181d; border: 1px solid #262c33; border-radius: 6px; padding: 7px 14px; }
+QPushButton:hover { border-color: #3bc4db; }
+QPushButton:disabled { color: #59616a; border-color: #1b1f25; }
+QPushButton#primary { background: #3bc4db; color: #041014; border: none; font-weight: 600; padding: 10px 14px; }
+QPushButton#primary:hover { background: #58d0e3; }
+QPushButton#primary:disabled { background: #1d4a52; color: #5d7f86; }
+QPushButton#navButton { background: transparent; border: none; border-left: 3px solid transparent;
+                        border-radius: 0; text-align: left; padding: 11px 16px; font-size: 14px; color: #c3c9cf; }
+QPushButton#navButton:hover { color: #ffffff; background: #10141a; }
+QPushButton#navButton:checked { color: #3bc4db; border-left: 3px solid #3bc4db; background: #0f1a1e; }
+
+QFrame#algoCard { background: #0b0e11; border: 1px solid #262c33; border-radius: 10px; }
+QFrame#algoCard[selected="true"] { border: 1px solid #3bc4db; background: #0c1a1e; }
+QFrame#algoCard[available="false"] { border-style: dashed; }
+QCheckBox { spacing: 8px; font-weight: 600; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #3a424b; border-radius: 3px; background: #0b0e11; }
+QCheckBox::indicator:checked { background: #3bc4db; border-color: #3bc4db; }
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: #0b0e11; border: 1px solid #262c33;
+    border-radius: 6px; padding: 6px 8px; selection-background-color: #3bc4db; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #3bc4db; }
+QComboBox QAbstractItemView { background: #0f1216; border: 1px solid #262c33; }
+
+QTableView, QTableWidget, QListWidget, QTreeWidget { background: #0b0e11; alternate-background-color: #0f1317;
+    border: 1px solid #1b1f25; border-radius: 8px; gridline-color: #1b1f25; }
+QTableView::item:selected, QTableWidget::item:selected, QListWidget::item:selected { background: #10303a; color: #3bc4db; }
+QHeaderView::section { background: #0f1216; color: #c3c9cf; border: none; border-bottom: 1px solid #1b1f25;
+    padding: 6px 8px; font-weight: 600; }
+QTabWidget::pane { border: 1px solid #1b1f25; border-radius: 8px; top: -1px; }
+QTabBar::tab { background: #0b0e11; padding: 8px 14px; border: 1px solid #1b1f25; border-bottom: none;
+    border-top-left-radius: 6px; border-top-right-radius: 6px; color: #8b939c; }
+QTabBar::tab:selected { color: #3bc4db; background: #0f1216; }
+
+QProgressBar { background: #14181d; border: none; border-radius: 4px; height: 8px; text-align: center; }
+QProgressBar::chunk { background: #3bc4db; border-radius: 4px; }
+QStatusBar { background: #050607; border-top: 1px solid #16191d; }
+QScrollArea { border: none; background: #08090b; }
+QScrollArea > QWidget > QWidget#page, QWidget#page { background: #08090b; }
+QScrollBar:vertical { background: transparent; width: 10px; }
+QScrollBar::handle:vertical { background: #262c33; border-radius: 5px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QToolTip { background: #0f1216; color: #e6e8eb; border: 1px solid #3bc4db; padding: 6px; }
+QTextBrowser { background: #0b0e11; border: 1px solid #1b1f25; border-radius: 8px; padding: 6px; }

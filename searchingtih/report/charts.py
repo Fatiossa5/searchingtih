@@ -44,7 +44,7 @@ def _plain_log_axis(axis) -> None:
 
 
 def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple[Figure, object]:
-    fig = Figure(figsize=(width, height), dpi=100, facecolor=theme.surface)
+    fig = Figure(figsize=(width, height), dpi=100, facecolor=theme.surface, layout="constrained")
     ax = fig.add_subplot(1, 1, 1)
     ax.set_facecolor(theme.surface)
     for side in ("top", "right"):
@@ -69,7 +69,7 @@ def _legend(ax, theme: ChartTheme) -> None:
 
 
 def _finish(fig: Figure) -> Figure:
-    fig.tight_layout()
+    """Figures use the constrained layout engine, which re-fits labels whenever the canvas is resized."""
     return fig
 
 
@@ -125,7 +125,7 @@ def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, the
 
 def center_heatmap(heatmap: np.ndarray, t: Translate, theme: ChartTheme = LIGHT, size: float = 3.6) -> Figure:
     """Box-center density on the image plane (row 0 = image top)."""
-    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface)
+    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
     ax = fig.add_subplot(1, 1, 1)
     cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
     image = ax.imshow(heatmap, cmap=cmap, extent=(0, 1, 1, 0), interpolation="nearest", aspect="equal")
@@ -198,7 +198,7 @@ def cooccurrence(matrix: pd.DataFrame, names: Sequence[str], t: Translate, theme
     sub = pd.DataFrame(values, index=sub.index, columns=sub.columns)
     labels = [label(names[i]) if i < len(names) else str(i) for i in sub.index]
     size = max(3.6, 0.32 * len(labels) + 1.8)
-    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface)
+    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
     ax = fig.add_subplot(1, 1, 1)
     cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
     image = ax.imshow(sub.to_numpy(), cmap=cmap, interpolation="nearest")

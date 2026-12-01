@@ -1,0 +1,137 @@
+"""Offscreen smoke tests for the PySide6 interface (skipped when PySide6 is not installed)."""
+
+from __future__ import annotations
+
+import os
+import random
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+import matplotlib  # noqa: E402
+
+matplotlib.use("QtAgg")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from searchingtih.gui import main_window as main_window_module  # noqa: E402
+from searchingtih.gui.app import stylesheet  # noqa: E402
+from searchingtih.gui.main_window import MainWindow  # noqa: E402
+from tests.fixtures.synthetic import DatasetSpec, random_split  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    application = QApplication.instance() or QApplication([])
+    application.setStyleSheet(stylesheet())
+    return application
+
+
+@pytest.fixture
+def errors(monkeypatch) -> list:
+    """Capture error dialogs instead of showing modal message boxes."""
+    shown: list = []
+    monkeypatch.setattr(main_window_module, "show_error", lambda parent, t, exc: shown.append(exc))
+    return shown
+
+
+def _wait(app, window: MainWindow, timeout: float = 120.0) -> None:
+    start = time.time()
+    while window.runner.busy and time.time() - start < timeout:
+        app.processEvents()
+        time.sleep(0.02)
+    for _ in range(10):
+        app.processEvents()
+
+
+def _dataset(make_dataset: Callable[..., Path]) -> Path:
+    rng = random.Random(2)
+    return make_dataset(DatasetSpec(["a", "b"], {"train": random_split(60, 2, rng), "valid": random_split(15, 2, rng)}))
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_window_builds(app, language: str) -> None:
+    window = MainWindow()
+    window.state.set_language(language)
+    window.show()
+    app.processEvents()
+    assert window.pages.count() == 5
+    assert "Searchingtih" in window.windowTitle()
+    window.close()
+
+
+def test_analysis_runs_in_background_and_updates_pages(app, make_dataset, errors) -> None:
+    window = MainWindow()
+    window.show()
+    window.state.add_dataset(_dataset(make_dataset))
+    window.start_analysis()
+    assert window.runner.busy                     # work happens off the UI thread
+    _wait(app, window)
+    entry = window.state.current_entry()
+    assert entry.status == "done" and entry.result is not None and not errors
+    assert window.dashboard.card_images.value.text() == "75"
+    assert window.dashboard.results_table.rowCount() == len(entry.result.algorithms)
+    window.state.set_language("en")                # rebuild keeps results
+    app.processEvents()
+    assert window.state.current_entry().result is entry.result
+    window.close()
+
+
+def test_cancel(app, make_dataset, errors) -> None:
+    window = MainWindow()
+    window.state.add_dataset(_dataset(make_dataset))
+    window.start_analysis()
+    window.runner.cancel()
+    _wait(app, window)
+    assert window.state.current_entry().status in {"pending", "done"}   # done if it finished first
+    assert not errors
+    window.close()
+
+
+def test_missing_folder_reports_error(app, tmp_path: Path, errors) -> None:
+    window = MainWindow()
+    window.state.add_dataset(tmp_path / "does_not_exist")
+    window.start_analysis()
+    _wait(app, window)
+    assert window.state.current_entry().status == "failed"
+    assert errors and errors[0][0] == "error.dataset_not_found"
+    window.close()
+
+
+def test_dashboard_settings_update_config(app) -> None:
+    window = MainWindow()
+    window.dashboard.width_edit.setValue(1920)
+    window.dashboard.height_edit.setValue(1080)
+    window.dashboard.vram_edit.setValue(8)
+    config = window.state.config
+    assert (config.geometry.image_width, config.geometry.image_height) == (1920, 1080)
+    assert config.advisor.gpu_vram_gb == 8
+    window.dashboard.width_edit.setValue(0)          # unknown again → resolution assumed
+    assert window.state.config.geometry.image_width is None
+    window.close()
+
+
+def test_report_creation(app, make_dataset, tmp_path: Path, monkeypatch, errors) -> None:
+    window = MainWindow()
+    window.state.add_dataset(_dataset(make_dataset))
+    window.start_analysis()
+    _wait(app, window)
+    target = tmp_path / "report.html"
+    monkeypatch.setattr(main_window_module, "choose_report_path", lambda *a: target)
+    opened: list = []
+    monkeypatch.setattr(main_window_module.webbrowser, "open", opened.append)
+    window.create_report("en")
+    assert target.exists() and opened and not errors
+    window.close()
+
+
+def test_report_without_result_shows_error(app, errors) -> None:
+    window = MainWindow()
+    window.create_report(None)
+    assert errors and errors[0][0] == "gui.error.no_result"
+    window.close()

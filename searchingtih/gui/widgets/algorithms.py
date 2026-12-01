@@ -1,0 +1,117 @@
+"""Algorithm selection cards and a parameter form generated from ParamSpec declarations."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QLabel, QSpinBox,
+                               QVBoxLayout, QWidget)
+
+from searchingtih.core.algorithms import Algorithm, ParamSpec, is_available
+
+Translate = Callable[..., str]
+
+
+class AlgorithmCard(QFrame):
+    """Checkable card: name, short category line, one-sentence description as tooltip."""
+
+    toggled = Signal(str, bool)
+    focused = Signal(str)
+
+    def __init__(self, algorithm: Algorithm, t: Translate, checked: bool) -> None:
+        super().__init__()
+        self.algorithm_id = algorithm.id
+        self.setObjectName("algoCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        available = is_available(algorithm)
+        self.setProperty("available", "true" if available else "false")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        self.check = QCheckBox(t(f"algo.{algorithm.id}.name"))
+        self.check.setChecked(checked and available)
+        self.check.setEnabled(available)
+        self.check.toggled.connect(self._on_toggle)
+        subtitle = QLabel(t(f"algo.{algorithm.id}.finding") if available
+                          else t("gui.algo.not_installed", package=algorithm.pip_name or algorithm.requires))
+        subtitle.setObjectName("muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(self.check)
+        layout.addWidget(subtitle)
+        self.setToolTip(t(f"algo.{algorithm.id}.desc"))
+        self._sync()
+
+    def _on_toggle(self, checked: bool) -> None:
+        self._sync()
+        self.toggled.emit(self.algorithm_id, checked)
+        self.focused.emit(self.algorithm_id)
+
+    def _sync(self) -> None:
+        self.setProperty("selected", "true" if self.check.isChecked() else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.focused.emit(self.algorithm_id)
+        super().mousePressEvent(event)
+
+
+def _editor(spec: ParamSpec, value: Any) -> QWidget:
+    """Input widget matching a ParamSpec."""
+    if spec.kind == "choice":
+        box = QComboBox()
+        box.addItems(list(spec.choices))
+        box.setCurrentText(str(value))
+        return box
+    if spec.kind == "int":
+        box = QSpinBox()
+        box.setRange(int(spec.minimum if spec.minimum is not None else -10**9),
+                     int(spec.maximum if spec.maximum is not None else 10**9))
+        box.setValue(int(value))
+        return box
+    box = QDoubleSpinBox()
+    box.setDecimals(3)
+    box.setRange(float(spec.minimum if spec.minimum is not None else -1e9),
+                 float(spec.maximum if spec.maximum is not None else 1e9))
+    box.setSingleStep(0.1)
+    box.setValue(float(value))
+    return box
+
+
+def _value(widget: QWidget) -> Any:
+    if isinstance(widget, QComboBox):
+        return widget.currentText()
+    return widget.value()
+
+
+class ParamForm(QWidget):
+    """Parameters of one algorithm, built from its ParamSpec list."""
+
+    changed = Signal(str, dict)
+
+    def __init__(self, t: Translate) -> None:
+        super().__init__()
+        self.t = t
+        self._layout = QFormLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._algorithm_id = ""
+        self._editors: dict[str, QWidget] = {}
+
+    def show_algorithm(self, algorithm: Algorithm, values: dict[str, Any]) -> None:
+        while self._layout.rowCount():
+            self._layout.removeRow(0)
+        self._algorithm_id = algorithm.id
+        self._editors = {}
+        title = QLabel(self.t(f"algo.{algorithm.id}.name"))
+        title.setObjectName("muted")
+        self._layout.addRow(title)
+        for spec in algorithm.params:
+            editor = _editor(spec, values.get(spec.name, spec.default))
+            signal = editor.currentTextChanged if isinstance(editor, QComboBox) else editor.valueChanged
+            signal.connect(self._emit)
+            self._editors[spec.name] = editor
+            self._layout.addRow(self.t(f"param.{spec.name}"), editor)
+
+    def _emit(self, *_: object) -> None:
+        self.changed.emit(self._algorithm_id, {name: _value(w) for name, w in self._editors.items()})

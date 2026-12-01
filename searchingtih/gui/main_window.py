@@ -1,0 +1,265 @@
+"""Main window: top bar, sidebar navigation, pages and status bar (layout of docs/ui_reference.png)."""
+
+from __future__ import annotations
+
+import webbrowser
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QMainWindow, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
+                               QWidget)
+
+from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.gui.pages.dashboard import DashboardPage
+from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ResultsPage, ValidationPage,
+                                                choose_report_path, show_error)
+from searchingtih.gui.settings_dialog import SettingsDialog
+from searchingtih.gui.state import AppState
+from searchingtih.gui.worker import AnalysisRunner
+from searchingtih.i18n import Translator
+from searchingtih.report.render import write_report
+
+#: Sidebar entries (page key → i18n key), in the reference order.
+NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
+       ("results", "gui.nav.results"), ("reports", "gui.nav.reports"))
+STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
+
+
+def _dot(color: str) -> QIcon:
+    pixmap = QPixmap(10, 10)
+    pixmap.fill(QColor(color))
+    return QIcon(pixmap)
+
+
+def _scrolled(widget: QWidget) -> QScrollArea:
+    widget.setObjectName("page")
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setWidget(widget)
+    return area
+
+
+class MainWindow(QMainWindow):
+    """Owns the state and the analysis runner; rebuilds its widgets when the language changes."""
+
+    def __init__(self, state: AppState | None = None) -> None:
+        super().__init__()
+        self.state = state or AppState()
+        self.runner = AnalysisRunner()
+        self.runner.progress.connect(self._on_progress)
+        self.runner.finished.connect(self._on_finished)
+        self.runner.failed.connect(self._on_failed)
+        self.state.datasets_changed.connect(self._refresh_dataset_list)
+        self.state.language_changed.connect(self._build)
+        self.resize(1500, 950)
+        self._page_index = 2   # start on "Algorithms", like the reference
+        self._build()
+
+    # ------------------------------------------------------------------ UI
+    def t(self, key: str, **params) -> str:
+        return self.translator.t(key, **params)
+
+    def _build(self) -> None:
+        self.translator = Translator(self.state.language)
+        self.setWindowTitle(f"Searchingtih — {self.t('app.tagline')}")
+        root = QWidget()
+        root.setObjectName("root")
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._top_bar())
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(self._sidebar())
+        self.pages = QStackedWidget()
+        self.dashboard = DashboardPage(self.state, self.t)
+        self.dashboard.start_requested.connect(self.start_analysis)
+        self.datasets_page = DatasetsPage(self.state, self.t)
+        self.datasets_page.add_requested.connect(self.load_dataset)
+        self.datasets_page.analyze_requested.connect(self.start_analysis)
+        self.reports_page = ReportsPage(self.state, self.t)
+        self.reports_page.report_requested.connect(self.create_report)
+        for page in (self.datasets_page, ValidationPage(self.state, self.t), self.dashboard,
+                     ResultsPage(self.state, self.t), self.reports_page):
+            self.pages.addWidget(_scrolled(page))
+        body.addWidget(self.pages, 1)
+        outer.addLayout(body, 1)
+        outer.addWidget(self._status_bar())
+        self.setCentralWidget(root)
+        self._go(self._page_index)
+        self._refresh_dataset_list()
+        self._set_running(self.runner.busy)
+
+    def _top_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("topBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(18, 8, 12, 8)
+        title = QLabel(f"Searchingtih - {self.t('app.tagline')}")
+        title.setObjectName("appTitle")
+        layout.addWidget(title)
+        layout.addStretch(1)
+        for key, slot in (("gui.top.load", self.load_dataset), ("gui.top.report", lambda: self.create_report(None)),
+                          ("gui.top.settings", self.open_settings)):
+            button = QPushButton(self.t(key))
+            button.clicked.connect(slot)
+            layout.addWidget(button)
+        return bar
+
+    def _sidebar(self) -> QWidget:
+        side = QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(250)
+        layout = QVBoxLayout(side)
+        layout.setContentsMargins(0, 20, 0, 16)
+        logo = QLabel("▮▮▯ Searchingtih")
+        logo.setObjectName("appTitle")
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(logo)
+        layout.addSpacing(18)
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for index, (_, key) in enumerate(NAV):
+            button = QPushButton(self.t(key))
+            button.setObjectName("navButton")
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, i=index: self._go(i))
+            self.nav_group.addButton(button, index)
+            layout.addWidget(button)
+        layout.addSpacing(24)
+        heading = QLabel(self.t("gui.sidebar.loaded"))
+        heading.setObjectName("sectionTitle")
+        heading.setContentsMargins(16, 0, 0, 0)
+        layout.addWidget(heading)
+        self.dataset_list = QListWidget()
+        self.dataset_list.setStyleSheet("QListWidget { border: none; background: transparent; }")
+        self.dataset_list.currentRowChanged.connect(self.state.select)
+        layout.addWidget(self.dataset_list, 1)
+        return side
+
+    def _status_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("topBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(18, 8, 18, 8)
+        self.status_text = QLabel(self.t("gui.status.ready"))
+        self.status_text.setMinimumWidth(320)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.percent = QLabel("")
+        self.percent.setMinimumWidth(48)
+        self.cancel_button = QPushButton(self.t("gui.status.cancel"))
+        self.cancel_button.clicked.connect(self.runner.cancel)
+        self.ready = QLabel(self.t("gui.status.idle"))
+        self.ready.setObjectName("muted")
+        for widget, stretch in ((self.status_text, 0), (self.progress, 1), (self.percent, 0),
+                                (self.cancel_button, 0), (self.ready, 0)):
+            layout.addWidget(widget, stretch)
+        return bar
+
+    def _go(self, index: int) -> None:
+        self._page_index = index
+        self.pages.setCurrentIndex(index)
+        button = self.nav_group.button(index)
+        if button is not None:
+            button.setChecked(True)
+
+    def _refresh_dataset_list(self) -> None:
+        self.dataset_list.blockSignals(True)
+        self.dataset_list.clear()
+        for entry in self.state.datasets:
+            item = QListWidgetItem(_dot(STATUS_COLORS[entry.status]), entry.name)
+            item.setToolTip(f"{entry.path}\n{self.t(f'gui.status.{entry.status}')}")
+            self.dataset_list.addItem(item)
+        self.dataset_list.setCurrentRow(self.state.current)
+        self.dataset_list.blockSignals(False)
+
+    def _set_running(self, running: bool) -> None:
+        self.cancel_button.setVisible(running)
+        self.progress.setVisible(True)
+        self.dashboard.set_running(running)
+        self.ready.setText(self.t("gui.status.working") if running else self.t("gui.status.idle"))
+
+    # ------------------------------------------------------------------ actions
+    def load_dataset(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, self.t("gui.top.load"))
+        if folder:
+            self.state.add_dataset(Path(folder))
+            self.status_text.setText(self.t("gui.status.loaded", name=Path(folder).name))
+
+    def start_analysis(self) -> None:
+        entry = self.state.current_entry()
+        if entry is None:
+            show_error(self, self.t, ("gui.error.no_dataset", {}))
+            return
+        if self.runner.busy:
+            return
+        entry.status, entry.error = "running", ""
+        self.state.notify_entry_changed()
+        self.progress.setValue(0)
+        self._set_running(True)
+        self._running_entry = entry
+        self.runner.start(entry.path, self.state.config)
+
+    def _on_progress(self, stage: str, fraction: float, detail: str) -> None:
+        text = self.t(f"stage.{stage}")
+        if detail:
+            text += f" — {self.t(f'algo.{detail}.name')}"
+        self.status_text.setText(text + "…")
+        self.progress.setValue(int(fraction * 100))
+        self.percent.setText(f"%{int(fraction * 100)}" if self.state.language == "tr" else f"{int(fraction * 100)}%")
+
+    def _on_finished(self, result: AnalysisResult) -> None:
+        entry = self._running_entry
+        entry.status, entry.result = "done", result
+        self.progress.setValue(100)
+        self.percent.setText("")
+        errors = sum(1 for r in result.recommendations if r.severity.value == "error")
+        self.status_text.setText(self.t("gui.status.finished", count=len(result.recommendations), errors=errors))
+        self._set_running(False)
+        self.state.notify_entry_changed()
+
+    def _on_failed(self, key: str, params: dict) -> None:
+        entry = self._running_entry
+        entry.status = "pending" if key == "error.cancelled" else "failed"
+        entry.error = self.t(key, **params)
+        self.progress.setValue(0)
+        self.percent.setText("")
+        self.status_text.setText(entry.error)
+        self._set_running(False)
+        self.state.notify_entry_changed()
+        if key != "error.cancelled":
+            show_error(self, self.t, (key, params))
+
+    def create_report(self, language: str | None) -> None:
+        entry = self.state.current_entry()
+        if entry is None or entry.result is None:
+            show_error(self, self.t, ("gui.error.no_result", {}))
+            return
+        path = choose_report_path(self, self.t, f"{entry.name}_report.html")
+        if path is None:
+            return
+        try:
+            write_report(entry.result, path, language or self.state.language)
+        except OSError:
+            show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
+            return
+        self.reports_page.add_history(path)
+        self.status_text.setText(self.t("gui.status.report_written", path=str(path)))
+        webbrowser.open(path.resolve().as_uri())
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(self.state.config, self.state.language, self.t,
+                                lambda exc: show_error(self, self.t, exc), self)
+        if dialog.exec():
+            self.state.set_config(dialog.result_config)
+            self.state.set_language(dialog.result_language)
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self.runner.busy:
+            self.runner.cancel()
+        super().closeEvent(event)

@@ -28,7 +28,7 @@ def test_run_analysis_end_to_end(make_dataset: Callable[..., Path]) -> None:
     events: list[ProgressEvent] = []
     result = run_analysis(make_dataset(_spec()), progress=events.append)
     started = list(dict.fromkeys(e.stage for e in events))  # first appearance order
-    assert started == [s for s in STAGES if s != "advise"]
+    assert started == list(STAGES)
     assert [t.stage for t in result.timings] == started
     assert result.dataset.num_label_files == 100
     assert result.leakage is not None

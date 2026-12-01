@@ -115,61 +115,119 @@ class ComparisonResult:
 
 
 def _unique_keys(summaries: Sequence[DatasetSummary]) -> list[DatasetSummary]:
-    seen: dict[str, int] = {}
+    """Suffix repeated keys (``d``, ``d (2)``, …) without ever colliding with an existing key."""
+    used: set[str] = set()
     result = []
     for summary in summaries:
-        count = seen.get(summary.key, 0)
-        seen[summary.key] = count + 1
-        if count:
-            summary = DatasetSummary(f"{summary.key} ({count + 1})", *[getattr(summary, f) for f in
+        key, n = summary.key, 1
+        while key in used:
+            n += 1
+            key = f"{summary.key} ({n})"
+        used.add(key)
+        if key != summary.key:
+            summary = DatasetSummary(key, *[getattr(summary, f) for f in
                                      ("root", "class_names", "inferred_names", "objects", "images", "overview",
                                       "size_pct", "resolution_assumed")])
         result.append(summary)
     return result
 
 
-def _canonical(summary: DatasetSummary, class_id: int, aliases: dict[str, str]) -> tuple[str, str]:
+def _resolve_aliases(aliases: dict[str, str]) -> dict[str, str]:
+    """Follow alias chains (a→b, b→c ⇒ a→c).
+
+    Raises:
+        SearchingtihError: ``invalid_alias`` for a cycle (a→b, b→a).
+    """
+    resolved = {}
+    for start in aliases:
+        seen, target = {start}, aliases[start]
+        while target in aliases and target != start:
+            if target in seen:
+                raise SearchingtihError("invalid_alias", value=f"{start}={aliases[start]}")
+            seen.add(target)
+            target = aliases[target]
+        if target == start:
+            raise SearchingtihError("invalid_alias", value=f"{start}={aliases[start]}")
+        resolved[start] = target
+    return resolved
+
+
+#: Canonical keys are (kind, value) tuples so inferred ids never collide with real names like "#0".
+_Key = tuple[str, object]
+
+
+def _canonical(summary: DatasetSummary, class_id: int, aliases: dict[str, str]) -> tuple[_Key, str]:
     """Canonical key and match type of one class."""
     if summary.inferred_names:
-        return f"#{class_id}", "inferred"
+        return ("inferred", class_id), "inferred"
     norm = normalize_name(summary.class_names[class_id])
-    return (aliases[norm], "alias") if norm in aliases else (norm, "name")
+    return (("name", aliases[norm]), "alias") if norm in aliases else (("name", norm), "name")
 
 
-def _class_map(summaries: list[DatasetSummary], aliases: dict[str, str]) -> tuple[pd.DataFrame, dict[str, str]]:
-    """Canonical-name table and a display name per canonical key (first original spelling)."""
-    rows: dict[str, dict[str, object]] = {}
-    display: dict[str, str] = {}
+def _class_map(summaries: list[DatasetSummary], aliases: dict[str, str],
+               targets: dict[str, str]) -> tuple[pd.DataFrame, dict[tuple[str, str], list[int]]]:
+    """Canonical-name table and the class ids of each (dataset, row) cell.
+
+    The table shows the first id of a cell; when one dataset has several classes that map to the
+    same row (``Car``/``car``, or an alias onto an existing class) all of them are counted.
+    """
+    rows: dict[_Key, dict[str, object]] = {}
+    members: dict[tuple[_Key, str], list[int]] = {}
+    display: dict[_Key, str] = {}
     for summary in summaries:
         for class_id, name in enumerate(summary.class_names):
             key, match = _canonical(summary, class_id, aliases)
             row = rows.setdefault(key, {"match": match})
             if match != "name":
                 row["match"] = match
-            row[summary.key] = class_id
-            display.setdefault(key, name if match != "inferred" else key)
-    table = pd.DataFrame.from_dict(rows, orient="index")
+            row.setdefault(summary.key, class_id)
+            members.setdefault((key, summary.key), []).append(class_id)
+            if match == "inferred":
+                display.setdefault(key, f"#{class_id}")
+            elif match == "alias":
+                display[key] = targets.get(key[1], name)     # the user's spelling of the target
+            else:
+                display.setdefault(key, name)
+    # Display names must be unique row labels.
+    labels: dict[_Key, str] = {}
+    used: set[str] = set()
+    for key in rows:
+        label, n = display[key], 1
+        while label in used:
+            n += 1
+            label = f"{display[key]} ({n})"
+        used.add(label)
+        labels[key] = label
+    table = pd.DataFrame.from_dict({labels[k]: v for k, v in rows.items()}, orient="index")
     for summary in summaries:
         if summary.key not in table.columns:
             table[summary.key] = pd.NA
         table[summary.key] = table[summary.key].astype("Int64")
-    table.index = [display[k] for k in table.index]
     table.index.name = "class"
-    return table[[s.key for s in summaries] + ["match"]], display
+    cells = {(labels[key], dataset): ids for (key, dataset), ids in members.items()}
+    return table[[s.key for s in summaries] + ["match"]], cells
 
 
-def _per_class(summaries: list[DatasetSummary], class_map: pd.DataFrame) -> pd.DataFrame:
+def _per_class(summaries: list[DatasetSummary], class_map: pd.DataFrame,
+               cells: dict[tuple[str, str], list[int]]) -> pd.DataFrame:
     """Objects per canonical class (rows) and dataset (columns); 0 where the class is absent."""
     table = pd.DataFrame(0, index=class_map.index, columns=[s.key for s in summaries], dtype="int64")
     for summary in summaries:
-        for name, class_id in class_map[summary.key].items():
-            if pd.notna(class_id) and int(class_id) in summary.objects.index:
-                table.at[name, summary.key] = int(summary.objects.loc[int(class_id)])
+        for name in class_map.index:
+            ids = cells.get((name, summary.key), [])
+            table.at[name, summary.key] = int(sum(int(summary.objects.get(i, 0)) for i in ids))
     return table
 
 
-def _issues(summaries: list[DatasetSummary], class_map: pd.DataFrame) -> list[Issue]:
+def _issues(summaries: list[DatasetSummary], class_map: pd.DataFrame,
+            cells: dict[tuple[str, str], list[int]]) -> list[Issue]:
     issues: list[Issue] = []
+    for summary in summaries:
+        merged = [name for (name, dataset), ids in cells.items() if dataset == summary.key and len(ids) > 1]
+        if merged:
+            issues.append(Issue("compare_merged_classes", Severity.WARNING,
+                                params={"dataset": summary.key, "count": len(merged),
+                                        "classes": ", ".join(merged[:MAX_LISTED])}))
     keys = [s.key for s in summaries]
     for summary in summaries:
         if summary.inferred_names:
@@ -216,12 +274,13 @@ def compare(summaries: Sequence[DatasetSummary], options: CompareOptions | None 
     if len(summaries) < 2:
         raise SearchingtihError("compare_need_two")
     datasets = _unique_keys(summaries)
-    aliases = {normalize_name(k): normalize_name(v) for k, v in options.aliases.items()}
-    class_map, _ = _class_map(datasets, aliases)
-    objects = _per_class(datasets, class_map)
+    aliases = _resolve_aliases({normalize_name(k): normalize_name(v) for k, v in options.aliases.items()})
+    targets = {normalize_name(v): str(v).strip() for v in options.aliases.values()}
+    class_map, cells = _class_map(datasets, aliases, targets)
+    objects = _per_class(datasets, class_map, cells)
     totals = objects.sum(axis=0).replace(0, 1)
     share = objects.div(totals, axis=1) * 100.0
     overview = pd.DataFrame([s.overview for s in datasets], index=pd.Index([s.key for s in datasets], name="dataset"))
     size_pct = pd.DataFrame([s.size_pct for s in datasets], index=overview.index)
     return ComparisonResult(tuple(datasets), class_map, overview[list(OVERVIEW_COLUMNS)], objects, share,
-                            _divergence(objects, options), size_pct, _issues(datasets, class_map))
+                            _divergence(objects, options), size_pct, _issues(datasets, class_map, cells))

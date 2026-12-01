@@ -481,12 +481,12 @@
   "issue.compare_resolution_differs": "The datasets use {count} different image resolutions; compare pixel-based values (small/medium/large) with care.",
   "compare.title": "Dataset Comparison",
   "compare.datasets": "Compared datasets",
-  "compare.class_map": "Class mapping (by name, not id)",
-  "compare.class_map_note": "Classes are matched by name: case, spaces, '_' and '-' are ignored; synonyms can be defined in the settings. Cells show the class id in each dataset.",
+  "compare.class_map": "Class mapping",
+  "compare.class_map_note": "Classes are matched by name: case, spaces, '_' and '-' are ignored; synonyms are set on the Compare page or with --alias. Cells show the class id in each dataset.",
   "compare.overview": "Overview",
   "compare.class_share": "Class shares (%)",
-  "compare.divergence": "Class distribution differences (dataset pairs)",
-  "compare.size": "Small / medium / large object shares (training scale)",
+  "compare.divergence": "Distribution difference",
+  "compare.size": "Size mix",
   "compare.issues": "Comparison warnings",
   "compare.match.name": "name",
   "compare.match.alias": "synonym",
@@ -535,5 +535,8 @@
   "gui.compare.empty": "No comparison yet. Analyze and select at least two datasets.",
   "gui.compare.needs_analysis": "Analyze this dataset first.",
   "gui.compare.matrix_needs_three": "The difference matrix is shown for three or more datasets.",
-  "gui.error.no_comparison": "Run a comparison first."
+  "gui.error.no_comparison": "Run a comparison first.",
+  "error.invalid_alias": "'{value}' is not a valid synonym; format: name=synonym (e.g. pedestrian=person).",
+  "gui.compare.stale": "Datasets changed; compare again for up-to-date results.",
+  "issue.compare_merged_classes": "{dataset}: {count} class row(s) merge several classes with the same name ({classes}); their objects were added up. Check the class list for duplicates."
 }

@@ -481,12 +481,12 @@
   "issue.compare_resolution_differs": "Veri setleri {count} farklı görsel çözünürlüğü kullanıyor; piksel tabanlı değerleri (küçük/orta/büyük) dikkatle karşılaştırın.",
   "compare.title": "Veri Seti Karşılaştırması",
   "compare.datasets": "Karşılaştırılan veri setleri",
-  "compare.class_map": "Sınıf eşleme (adla; id değil)",
-  "compare.class_map_note": "Sınıflar adlarıyla eşlenir: büyük/küçük harf, boşluk, '_' ve '-' farkları yok sayılır; eş anlamlılar ayarlardan tanımlanabilir. Hücrelerde her setteki sınıf id'si yazar.",
+  "compare.class_map": "Sınıf eşleme",
+  "compare.class_map_note": "Sınıflar adlarıyla eşlenir: büyük/küçük harf, boşluk, '_' ve '-' farkları yok sayılır; eş anlamlılar Karşılaştır sayfasında veya --alias ile tanımlanır. Hücrelerde her setteki sınıf ID'si yazar.",
   "compare.overview": "Genel bakış",
   "compare.class_share": "Sınıf payları (%)",
-  "compare.divergence": "Sınıf dağılımı farkları (veri seti çiftleri)",
-  "compare.size": "Küçük / orta / büyük nesne oranları (eğitim ölçeği)",
+  "compare.divergence": "Dağılım farkı",
+  "compare.size": "Boyut karışımı",
   "compare.issues": "Karşılaştırma uyarıları",
   "compare.match.name": "ad",
   "compare.match.alias": "eş anlamlı",
@@ -535,5 +535,8 @@
   "gui.compare.empty": "Henüz karşılaştırma yok. En az iki veri setini analiz edip seçin.",
   "gui.compare.needs_analysis": "Önce bu veri setini analiz edin.",
   "gui.compare.matrix_needs_three": "Farklılık matrisi üç veya daha fazla veri setinde gösterilir.",
-  "gui.error.no_comparison": "Önce bir karşılaştırma yapın."
+  "gui.error.no_comparison": "Önce bir karşılaştırma yapın.",
+  "error.invalid_alias": "'{value}' geçersiz bir eş anlamlı; biçim: ad=eşanlamlı (ör. pedestrian=person).",
+  "gui.compare.stale": "Veri setleri değişti; güncel sonuç için yeniden karşılaştırın.",
+  "issue.compare_merged_classes": "{dataset}: {count} sınıf aynı ada düştüğü için birleştirildi ({classes}); nesneleri toplandı. Sınıf listesinde tekrar olup olmadığını kontrol edin."
 }

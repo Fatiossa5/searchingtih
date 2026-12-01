@@ -68,6 +68,7 @@ class AppState(QObject):
         if self.current_entry() is None:
             return
         del self.datasets[self.current]
+        self.comparison = None
         self.current = min(self.current, len(self.datasets) - 1)
         self.datasets_changed.emit()
         self.current_changed.emit()

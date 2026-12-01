@@ -110,7 +110,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("appTitle")
         layout.addWidget(title)
         layout.addStretch(1)
-        for key, slot in (("gui.top.load", self.load_dataset), ("gui.top.report", lambda: self.create_report(None)),
+        for key, slot in (("gui.top.load", self.load_dataset), ("gui.top.report", self._top_report),
                           ("gui.top.settings", self.open_settings)):
             button = QPushButton(self.t(key))
             button.clicked.connect(slot)
@@ -279,6 +279,13 @@ class MainWindow(QMainWindow):
             self.state.set_config(dialog.result_config)
             self.state.set_language(dialog.result_language)
 
+    def _top_report(self) -> None:
+        """Top-bar report button: the comparison report on the Compare page, else the dataset report."""
+        if self.pages.currentWidget() is self.compare_page:
+            self.create_compare_report()
+        else:
+            self.create_report(None)
+
     def create_compare_report(self) -> None:
         """Write the current comparison as an HTML report."""
         result = self.state.comparison
@@ -296,6 +303,10 @@ class MainWindow(QMainWindow):
             return
         except OSError:
             show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
+            return
+        except Exception as exc:  # noqa: BLE001 - never a traceback for the user
+            logging.getLogger(__name__).exception("Comparison report failed")
+            show_error(self, self.t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
             return
         self.reports_page.add_history(path)
         self._status(self.t("gui.status.report_written", path=str(path)))

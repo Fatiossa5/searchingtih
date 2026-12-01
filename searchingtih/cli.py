@@ -150,7 +150,7 @@ def _compare(args: argparse.Namespace) -> int:
     for item in args.alias:
         name, _, target = item.partition("=")
         if not name.strip() or not target.strip():
-            raise SearchingtihError("invalid_option", name="--alias", value=repr(item))
+            raise SearchingtihError("invalid_alias", value=item)
         aliases[name.strip()] = target.strip()
     options = CompareOptions(aliases=aliases)
     config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # algorithms are not compared

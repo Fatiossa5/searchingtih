@@ -123,3 +123,26 @@ def test_gui_compare_page(app, make_dataset) -> None:
     page.aliases.setText("broken")
     page.run_comparison()
     assert len(errors) == 1
+
+
+def test_alias_cycle_rejected(summaries) -> None:
+    with pytest.raises(SearchingtihError) as info:
+        compare(summaries(["a"], ["b"]), CompareOptions(aliases={"a": "b", "b": "a"}))
+    assert info.value.code == "invalid_alias"
+
+
+def test_compare_page_keeps_unticked_and_marks_stale(app, make_dataset) -> None:
+    from PySide6.QtCore import Qt
+    from searchingtih.gui.pages.compare_page import ComparePage
+    from searchingtih.gui.state import AppState
+    rng = random.Random(5)
+    state = AppState()
+    for i in range(3):
+        entry = state.add_dataset(make_dataset(DatasetSpec(["a", "b"], {"train": random_split(20, 2, rng)}), f"s{i}"))
+        entry.result, entry.status = run_analysis(entry.path, CONFIG), "done"
+    page = ComparePage(state, lambda key, **p: key)
+    page.run_comparison()
+    page.selection.item(2).setCheckState(Qt.CheckState.Unchecked)
+    state.notify_entry_changed()                 # rebuilds the list, invalidates the comparison
+    assert page.selection.item(2).checkState() == Qt.CheckState.Unchecked
+    assert not page.stale.isHidden()

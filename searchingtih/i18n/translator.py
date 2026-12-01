@@ -62,7 +62,8 @@ class Translator:
 
         Args:
             key: Message key, e.g. ``"error.dataset_not_found"``.
-            **params: Values for the template placeholders.
+            **params: Values for the template placeholders. String values of params whose name
+                ends with ``_key`` are message keys and are translated first.
 
         Returns:
             The formatted message. If formatting fails, the raw template is returned.
@@ -71,6 +72,9 @@ class Translator:
         if template is None:
             logger.warning("Missing translation key: %s", key)
             return key
+        # Params named "*_key" hold message keys themselves (e.g. "half.bottom"); translate them.
+        params = {name: self.t(value) if name.endswith("_key") and isinstance(value, str) else value
+                  for name, value in params.items()}
         try:
             return template.format(**params)
         except (KeyError, IndexError, ValueError, TypeError):

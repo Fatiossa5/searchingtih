@@ -95,7 +95,7 @@ class SizeModes(Algorithm):
     order = 80
     params = (
         ParamSpec("max_components", "int", 3, 2, 6),
-        ParamSpec("min_boxes", "int", 50, 10, 10_000),
+        ParamSpec("min_boxes", "int", 100, 10, 10_000),
         ParamSpec("min_weight_pct", "float", 10.0, 1.0, 50.0),
         ParamSpec("valley_ratio_max", "float", 0.5, 0.05, 1.0),
         ParamSpec("ashman_d_min", "float", 3.0, 1.0, 10.0),

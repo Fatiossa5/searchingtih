@@ -6,12 +6,14 @@ presentation layer can change without touching the analysis modules.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 from searchingtih import __version__
+from searchingtih.core.advisor import ModelAdvice, Recommendation, advise
 from searchingtih.core.algorithms import AlgorithmContext, AlgorithmResult, run_algorithms
 from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.distribution import DistributionResult, analyze_distribution
@@ -44,7 +46,8 @@ class AnalysisResult:
         geometry: Position and size analysis.
         leakage: Leakage analysis, or ``None`` if disabled.
         algorithms: Results of the selected algorithms, in run order.
-        recommendations: Advisor output (filled by the advise stage).
+        recommendations: Advisor output, most important first.
+        model_advice: Suggested model and training parameters (``None`` if it could not be made).
         timings: Duration of each stage.
         created_at: ISO-8601 UTC timestamp.
         tool_version: Searchingtih version that produced the result.
@@ -57,7 +60,8 @@ class AnalysisResult:
     geometry: GeometryResult
     leakage: LeakageResult | None
     algorithms: tuple[AlgorithmResult, ...]
-    recommendations: tuple = ()
+    recommendations: tuple[Recommendation, ...] = ()
+    model_advice: ModelAdvice | None = None
     timings: tuple[StageTiming, ...] = ()
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
     tool_version: str = __version__
@@ -125,6 +129,8 @@ def run_analysis(path: str | Path, config: AnalysisConfig | None = None, *,
                                seed=selection.seed, should_cancel=should_cancel)
     algorithms = stages.run("algorithms", run_algorithms, selection.enabled, context, selection.params,
                             progress=lambda d, t, name: stages.emit("algorithms", d, t, name))
-    return AnalysisResult(config=config, dataset=dataset, validation=validation, distribution=distribution,
-                          geometry=geometry, leakage=leakage, algorithms=tuple(algorithms),
-                          timings=tuple(stages.timings))
+    result = AnalysisResult(config=config, dataset=dataset, validation=validation, distribution=distribution,
+                            geometry=geometry, leakage=leakage, algorithms=tuple(algorithms))
+    advice = stages.run("advise", advise, result, config.advisor)
+    return dataclasses.replace(result, recommendations=advice.recommendations, model_advice=advice.model,
+                               timings=tuple(stages.timings))

@@ -282,3 +282,37 @@ class AlgorithmLimits:
                      "pca_samples", "tsne_samples", "umap_samples", "ood_train_samples"):
             _check_int(self, name, 100, 10_000_000)
         _check_int(self, "max_listed", 1, 1_000_000)
+
+
+#: Balancing targets selectable in the settings (default: median).
+BALANCING_TARGETS: tuple[str, ...] = ("median", "half_max", "ratio")
+MODEL_FAMILIES: tuple[str, ...] = ("yolo11", "yolov8")
+
+
+@dataclass(frozen=True)
+class AdvisorOptions:
+    """Recommendation settings chosen by the user.
+
+    Attributes:
+        balancing_target: How the "add N labels" target per class is computed:
+            ``median`` (bring every class up to the median class count),
+            ``half_max`` (up to 50 % of the largest class) or
+            ``ratio`` (so that largest / smallest ≤ ``target_ratio``).
+        target_ratio: Imbalance ratio aimed at by the ``ratio`` target.
+        gpu_vram_gb: GPU memory in GB, if known (exact batch advice); ``None`` → batch range.
+        model_family: Model family to recommend; ``None`` → the default from ``rules.yaml``.
+    """
+
+    balancing_target: str = "median"
+    target_ratio: float = 3.0
+    gpu_vram_gb: float | None = None
+    model_family: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.balancing_target not in BALANCING_TARGETS:
+            raise SearchingtihError("invalid_option", name="balancing_target", value=repr(self.balancing_target))
+        _check_float(self, "target_ratio", 1.0, 1000.0, min_inclusive=False)
+        if self.gpu_vram_gb is not None:
+            _check_float(self, "gpu_vram_gb", 0.0, 1024.0, min_inclusive=False)
+        if self.model_family is not None and self.model_family not in MODEL_FAMILIES:
+            raise SearchingtihError("invalid_option", name="model_family", value=repr(self.model_family))

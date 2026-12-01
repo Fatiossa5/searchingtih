@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from searchingtih.core.errors import SearchingtihError
-from searchingtih.core.options import (AlgorithmLimits, DistributionOptions, GeometryOptions, LeakageOptions,
-                                       LoadOptions, ValidationOptions)
+from searchingtih.core.options import (AdvisorOptions, AlgorithmLimits, DistributionOptions, GeometryOptions,
+                                       LeakageOptions, LoadOptions, ValidationOptions)
 
 CONFIG_VERSION = 1
 #: Algorithms run when the user has not chosen any (fast, broadly useful).
@@ -54,6 +54,7 @@ SECTIONS: dict[str, type] = {
     "distribution": DistributionOptions,
     "geometry": GeometryOptions,
     "leakage": LeakageOptions,
+    "advisor": AdvisorOptions,
 }
 
 
@@ -62,7 +63,7 @@ class AnalysisConfig:
     """All settings of one analysis run.
 
     Attributes:
-        load, validation, distribution, geometry, leakage: Options of each stage.
+        load, validation, distribution, geometry, leakage, advisor: Options of each stage.
         algorithms: Algorithm selection.
         run_leakage: Whether the leakage stage runs.
     """
@@ -72,6 +73,7 @@ class AnalysisConfig:
     distribution: DistributionOptions = field(default_factory=DistributionOptions)
     geometry: GeometryOptions = field(default_factory=GeometryOptions)
     leakage: LeakageOptions = field(default_factory=LeakageOptions)
+    advisor: AdvisorOptions = field(default_factory=AdvisorOptions)
     algorithms: AlgorithmSelection = field(default_factory=AlgorithmSelection)
     run_leakage: bool = True
 

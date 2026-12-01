@@ -37,6 +37,7 @@ include = ["searchingtih*"]
 
 [tool.setuptools.package-data]
 "searchingtih.i18n" = ["locales/*.json"]
+"searchingtih.core.advisor" = ["rules.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

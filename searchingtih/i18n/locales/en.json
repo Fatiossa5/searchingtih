@@ -53,5 +53,9 @@
   "issue.unused_class": "Class '{name}' (id {class_id}) is not used by any valid box.",
   "issue.background_images": "{count} empty label files (background / negative samples); {percent}% of the split.",
   "error.invalid_option": "Invalid setting value: {name} = {value}",
-  "issue.images_dropped_in_training": "{count} images ({percent}%) contain invalid label lines; Ultralytics treats them as corrupt and skips them entirely during training."
+  "issue.images_dropped_in_training": "{count} images ({percent}%) contain invalid label lines; Ultralytics treats them as corrupt and skips them entirely during training.",
+  "issue.leakage_exact": "{count} label files in {b} ({percent}%; {high} high-confidence) have exactly the same content as files in {a}; the same image may be in both splits (data leakage).",
+  "issue.leakage_coarse": "{count} further label files in {b} ({percent}%) are not exact but nearly identical copies of files in {a} (match after rounding to {decimals} decimals); possible data leakage.",
+  "issue.duplicate_label_files": "{count} label files in this split ({percent}%) are exact copies of another file; possibly duplicate images.",
+  "issue.same_name_across_splits": "{count} file names occur in more than one split; check whether the same image was placed in several splits."
 }

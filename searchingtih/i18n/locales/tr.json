@@ -53,5 +53,9 @@
   "issue.unused_class": "'{name}' (id {class_id}) sınıfı hiçbir geçerli kutuda kullanılmamış.",
   "issue.background_images": "{count} boş etiket dosyası var (arka plan / negatif örnek); split'in %{percent}'i.",
   "error.invalid_option": "Geçersiz ayar değeri: {name} = {value}",
-  "issue.images_dropped_in_training": "{count} görsel (%{percent}) hatalı etiket satırı içeriyor; Ultralytics bu görselleri bozuk sayıp eğitimde tamamen atlar."
+  "issue.images_dropped_in_training": "{count} görsel (%{percent}) hatalı etiket satırı içeriyor; Ultralytics bu görselleri bozuk sayıp eğitimde tamamen atlar.",
+  "issue.leakage_exact": "{b} split'indeki {count} etiket dosyası (%{percent}; {high} tanesi yüksek güvenli) {a} split'indeki dosyalarla birebir aynı içerikte; aynı görsel iki split'e düşmüş olabilir (veri sızıntısı).",
+  "issue.leakage_coarse": "{b} split'indeki {count} etiket dosyası daha (%{percent}) {a} split'indeki dosyalarla birebir değil ama neredeyse aynı ({decimals} ondalığa yuvarlanınca eşleşiyor); olası veri sızıntısı.",
+  "issue.duplicate_label_files": "Bu split'te {count} etiket dosyası (%{percent}) başka bir dosyayla birebir aynı; kopya görseller olabilir.",
+  "issue.same_name_across_splits": "{count} dosya adı birden fazla split'te geçiyor; aynı görselin farklı split'lere konmuş olabileceğini kontrol edin."
 }

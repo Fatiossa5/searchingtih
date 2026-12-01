@@ -115,11 +115,115 @@ class DistributionOptions:
             its train share by more than this factor (e.g. 2.0 → half or double). Must be > 1.
         min_share_diff_pp: …and the absolute difference is at least this many percentage points
             (suppresses noise for very rare classes).
+        min_split_count: …and either the observed or the expected count in that split is at least
+            this large (one object in a tiny split is not evidence of a shift).
+        max_cooccurrence_classes: The co-occurrence matrix covers at most this many classes (the
+            most frequent ones); keeps memory bounded for datasets with thousands of classes.
+        shift_alpha: A split-level distribution shift needs p < this…
+        js_small: …and a Jensen-Shannon distance of at least this (bands: small/medium/large).
+        js_medium: Lower bound of a *medium* shift.
+        js_large: Lower bound of a *large* shift.
+
+    Note:
+        Cramér's V is reported but not used for decisions: in a 2×k table it shrinks as the
+        train:split size ratio grows, so real shifts look negligible in 80/10/10 datasets.
     """
 
     consistency_ratio: float = 2.0
     min_share_diff_pp: float = 1.0
+    min_split_count: int = 5
+    max_cooccurrence_classes: int = 500
+    shift_alpha: float = 0.05
+    js_small: float = 0.05
+    js_medium: float = 0.10
+    js_large: float = 0.20
 
     def __post_init__(self) -> None:
         _check_float(self, "consistency_ratio", 1.0, min_inclusive=False)
         _check_float(self, "min_share_diff_pp", 0.0, 100.0)
+        _check_int(self, "min_split_count", 0)
+        _check_int(self, "max_cooccurrence_classes", 1, 5000)
+        _check_float(self, "shift_alpha", 0.0, 1.0, min_inclusive=False)
+        _check_float(self, "js_small", 0.0, 1.0, min_inclusive=False)
+        _check_float(self, "js_medium", float(self.js_small), 1.0)
+        _check_float(self, "js_large", float(self.js_medium), 1.0)
+
+
+@dataclass(frozen=True)
+class GeometryOptions:
+    """Position and size analysis settings.
+
+    Attributes:
+        image_width: Real image width in pixels, if known (``None`` → default is assumed).
+        image_height: Real image height in pixels, if known.
+        default_image_size: Square size assumed when the resolution is unknown (stated in reports).
+        small_area_px: Objects with pixel area below this are *small* (COCO: 32²).
+        medium_area_px: …below this *medium*, otherwise *large* (COCO: 96²).
+        tiny_side_px: Boxes whose shorter side is below this many pixels are *tiny*
+            (often annotation slips; hard for any detector).
+        edge_margin: A box *touches* the border when an edge lies within this normalized distance.
+        heatmap_bins: Grid size of the center heatmaps.
+        position_bias_pct: A class is position-biased when at least this share of its boxes lies
+            in one half (top/bottom/left/right) of the image.
+        min_boxes_for_bias: Classes with fewer valid boxes are never flagged as position-biased
+            (too little evidence).
+    """
+
+    image_width: int | None = None
+    image_height: int | None = None
+    default_image_size: int = 640
+    small_area_px: float = 32 * 32
+    medium_area_px: float = 96 * 96
+    tiny_side_px: float = 4.0
+    edge_margin: float = 0.005
+    heatmap_bins: int = 20
+    position_bias_pct: float = 80.0
+    min_boxes_for_bias: int = 20
+
+    def __post_init__(self) -> None:
+        for name in ("image_width", "image_height"):
+            if getattr(self, name) is not None:
+                _check_int(self, name, 1, 100_000)
+        if (self.image_width is None) != (self.image_height is None):
+            raise SearchingtihError("invalid_option", name="image_width/image_height",
+                                    value=repr((self.image_width, self.image_height)))
+        _check_int(self, "default_image_size", 1, 100_000)
+        _check_float(self, "small_area_px", 0.0, min_inclusive=False)
+        _check_float(self, "medium_area_px", float(self.small_area_px), min_inclusive=False)  # small already valid
+        _check_float(self, "tiny_side_px", 0.0)
+        _check_float(self, "edge_margin", 0.0, 0.5)
+        _check_int(self, "heatmap_bins", 2, 200)
+        _check_float(self, "position_bias_pct", 50.0, 100.0, min_inclusive=False)
+        _check_int(self, "min_boxes_for_bias", 1)
+
+    @property
+    def resolution(self) -> tuple[int, int, bool]:
+        """``(width, height, assumed)`` — ``assumed`` is ``True`` when the default was used."""
+        if self.image_width is not None and self.image_height is not None:
+            return self.image_width, self.image_height, False
+        return self.default_image_size, self.default_image_size, True
+
+
+@dataclass(frozen=True)
+class LeakageOptions:
+    """Duplicate / leakage detection settings.
+
+    Attributes:
+        exact_decimals: Coordinates are rounded to this many decimals for *exact* matches.
+        coarse_decimals: …and to this many for *coarse* (probable) matches; must be smaller.
+        min_boxes_high_confidence: Matches of files with fewer boxes are marked low-confidence
+            (a single common box, e.g. a full-frame box, can match by coincidence).
+        check_names: Also report identical file names (without extension) in different splits.
+    """
+
+    exact_decimals: int = 6
+    coarse_decimals: int = 2
+    min_boxes_high_confidence: int = 2
+    check_names: bool = True
+
+    def __post_init__(self) -> None:
+        _check_int(self, "exact_decimals", 1, 10)
+        _check_int(self, "coarse_decimals", 0, self.exact_decimals - 1)
+        _check_int(self, "min_boxes_high_confidence", 1)
+        if not isinstance(self.check_names, bool):
+            raise SearchingtihError("invalid_option", name="check_names", value=repr(self.check_names))

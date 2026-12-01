@@ -55,9 +55,10 @@ class IsolationForestOutliers(Algorithm):
         rows = sample_rows(len(boxes), context.limits.isolation_forest_samples, context.rng())
         features = standardize(box_outlier_features(boxes.iloc[rows]))
         model = IsolationForest(contamination=params["contamination_pct"] / 100.0, random_state=context.seed,
-                                n_estimators=N_ESTIMATORS)
-        flags = model.fit_predict(features) == -1
-        scores = -model.score_samples(features)
+                                n_estimators=N_ESTIMATORS, n_jobs=-1).fit(features)
+        raw = model.score_samples(features)          # one pass instead of fit_predict + score_samples
+        flags = raw < model.offset_
+        scores = -raw
         table = _outlier_table(boxes, rows[flags], scores[flags], context.limits.max_listed)
         return AlgorithmResult(self.id, params, n_findings=int(flags.sum()), tables={"outliers": table},
                                sampled_from=sampled_from(len(boxes), len(rows)), n_used=len(rows))
@@ -92,7 +93,7 @@ class ClassLocalOutliers(Algorithm):
             unique, inverse = np.unique(features, axis=0, return_inverse=True)
             if len(unique) <= k:
                 continue
-            model = LocalOutlierFactor(n_neighbors=k, contamination=params["contamination_pct"] / 100.0)
+            model = LocalOutlierFactor(n_neighbors=k, contamination=params["contamination_pct"] / 100.0, n_jobs=-1)
             unique_flags = model.fit_predict(unique) == -1
             inverse = inverse.reshape(-1)
             flags = unique_flags[inverse]

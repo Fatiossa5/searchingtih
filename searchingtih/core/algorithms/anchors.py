@@ -17,6 +17,9 @@ from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
 
 MAX_ITERATIONS = 300
+#: Stop when fewer than this share of assignments change between iterations (median updates
+#: can oscillate forever on a handful of boxes).
+CONVERGENCE_SHARE = 0.001
 #: IoU above which a box counts as 'covered' by an anchor in the recall summary.
 RECALL_IOU = 0.5
 #: Ultralytics autoanchor ratio threshold (``anchor_t``): a box is matchable by an anchor when
@@ -55,9 +58,10 @@ def iou_kmeans(sizes: np.ndarray, k: int, rng: np.random.Generator) -> tuple[np.
     assignment = np.full(len(sizes), -1)
     for _ in range(MAX_ITERATIONS):
         new_assignment = wh_iou(sizes, centroids).argmax(axis=1)
-        if np.array_equal(new_assignment, assignment):
-            break
+        changed = int((new_assignment != assignment).sum())
         assignment = new_assignment
+        if changed <= CONVERGENCE_SHARE * len(sizes):
+            break
         for j in range(k):
             members = sizes[assignment == j]
             if len(members):

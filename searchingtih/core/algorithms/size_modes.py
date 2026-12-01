@@ -31,7 +31,7 @@ def _best_mixture(sizes: np.ndarray, max_components: int, seed: int) -> Gaussian
     """Mixture with the lowest BIC among 1..max_components components."""
     best: tuple[float, GaussianMixture] | None = None
     for n in range(1, max_components + 1):
-        model = GaussianMixture(n_components=n, random_state=seed).fit(sizes)
+        model = GaussianMixture(n_components=n, random_state=seed, init_params="k-means++").fit(sizes)
         bic = model.bic(sizes)
         if best is None or bic < best[0]:
             best = (bic, model)
@@ -105,7 +105,7 @@ class SizeModes(Algorithm):
         boxes = context.valid_boxes()
         classes, modes = [], []
         for class_id, rows, _ in iter_class_samples(context, boxes, params["min_boxes"],
-                                                    context.limits.per_class_samples):
+                                                    context.limits.gmm_per_class_samples):
             sizes = box_shape_features(boxes.iloc[rows])[:, :2]  # log w_px, log h_px
             model = _best_mixture(sizes, params["max_components"], context.seed)
             merged = separated_modes(model, params["valley_ratio_max"], params["ashman_d_min"])

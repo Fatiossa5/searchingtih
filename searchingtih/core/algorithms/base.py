@@ -89,14 +89,24 @@ class AlgorithmContext:
     limits: AlgorithmLimits = field(default_factory=AlgorithmLimits)
     seed: int = 0
     should_cancel: Callable[[], bool] | None = None
+    #: Per-run memo shared by algorithms (valid boxes, image features); not part of equality.
+    _cache: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+
+    def cached(self, key: str, compute: Callable[[], Any]) -> Any:
+        """Compute a value once per context (algorithms must treat it as read-only)."""
+        if key not in self._cache:
+            self._cache[key] = compute()
+        return self._cache[key]
 
     def valid_boxes(self) -> pd.DataFrame:
-        """Valid boxes (a copy) with ``w_px``/``h_px`` at the training scale."""
-        frame = self.dataset.boxes.loc[self.validation.valid_mask].reset_index(drop=True).copy()
-        train_w, train_h = self.geometry.train_resolution
-        frame["w_px"] = frame["width"] * train_w
-        frame["h_px"] = frame["height"] * train_h
-        return frame
+        """Valid boxes with ``w_px``/``h_px`` at the training scale (cached; do not modify)."""
+        def build() -> pd.DataFrame:
+            frame = self.dataset.boxes.loc[self.validation.valid_mask].reset_index(drop=True).copy()
+            train_w, train_h = self.geometry.train_resolution
+            frame["w_px"] = frame["width"] * train_w
+            frame["h_px"] = frame["height"] * train_h
+            return frame
+        return self.cached("valid_boxes", build)
 
     def rng(self) -> np.random.Generator:
         """Fresh seeded generator (same results on every run)."""

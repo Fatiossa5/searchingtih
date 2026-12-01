@@ -259,7 +259,8 @@ class AlgorithmLimits:
         kmeans_samples: Boxes used by IoU K-Means.
         density_samples: Box centers used by HDBSCAN/DBSCAN.
         isolation_forest_samples: Boxes used by Isolation Forest.
-        per_class_samples: Boxes per class used by LOF and Gaussian Mixture.
+        per_class_samples: Boxes per class used by LOF.
+        gmm_per_class_samples: Boxes per class used by Gaussian Mixture (2-D fits need few points).
         pca_samples: Images projected by PCA.
         tsne_samples: Images embedded by t-SNE (quadratic cost).
         umap_samples: Images embedded by UMAP.
@@ -271,15 +272,16 @@ class AlgorithmLimits:
     density_samples: int = 20_000
     isolation_forest_samples: int = 200_000
     per_class_samples: int = 20_000
+    gmm_per_class_samples: int = 5_000
     pca_samples: int = 100_000
-    tsne_samples: int = 5_000
+    tsne_samples: int = 3_000
     umap_samples: int = 20_000
     ood_train_samples: int = 20_000
     max_listed: int = 500
 
     def __post_init__(self) -> None:
         for name in ("kmeans_samples", "density_samples", "isolation_forest_samples", "per_class_samples",
-                     "pca_samples", "tsne_samples", "umap_samples", "ood_train_samples"):
+                     "gmm_per_class_samples", "pca_samples", "tsne_samples", "umap_samples", "ood_train_samples"):
             _check_int(self, name, 100, 10_000_000)
         _check_int(self, "max_listed", 1, 1_000_000)
 

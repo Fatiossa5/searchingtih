@@ -9,6 +9,7 @@ saw during training.
 
 from __future__ import annotations
 
+import os
 from abc import abstractmethod
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,7 @@ import pandas as pd
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 from sklearn.neighbors import NearestNeighbors
+from threadpoolctl import threadpool_limits
 
 from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
                                                sampled_from)
@@ -27,6 +29,8 @@ from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.models import TRAIN
 
 MIN_IMAGES = 10
+TSNE_MAX_ITER = 500
+TSNE_THREADS = max(1, (os.cpu_count() or 2) // 2)
 POINT_COLUMNS: tuple[str, ...] = ("split", "file", "dominant_class", "x", "y")
 OOD_COLUMNS: tuple[str, ...] = ("split", "file", "distance", "threshold")
 
@@ -62,7 +66,7 @@ def _ood(raw: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random
     std = raw[train_rows].std(axis=0)
     std[std == 0] = 1.0
     matrix = (raw - mean) / std
-    model = NearestNeighbors(n_neighbors=2).fit(matrix[train_rows])
+    model = NearestNeighbors(n_neighbors=2, n_jobs=-1).fit(matrix[train_rows])
     train_distance = model.kneighbors(matrix[train_rows])[0][:, 1]  # skip the point itself
     threshold = float(np.percentile(train_distance, percentile))
     eval_rows = np.flatnonzero(~is_train)
@@ -102,13 +106,16 @@ class _Embedding(Algorithm):
         """
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
-        boxes = context.valid_boxes()
-        raw, index = image_features(context.dataset.files, boxes)
+        raw, index = context.cached("image_features",
+                                    lambda: image_features(context.dataset.files, context.valid_boxes()))
         if len(index) < MIN_IMAGES:
             raise SearchingtihError("not_enough_data", needed=MIN_IMAGES, available=len(index))
         rng = context.rng()
         limits = context.limits
-        ood = _ood(raw, index, params["ood_percentile"], rng, limits.ood_train_samples, limits.max_listed)
+        percentile = params["ood_percentile"]
+        # The OOD test does not depend on the embedding method: shared by pca/tsne/umap in one run.
+        ood = context.cached(f"ood:{percentile}", lambda: _ood(raw, index, percentile, context.rng(),
+                                                                limits.ood_train_samples, limits.max_listed))
         context.check_cancel()
         rows = sample_rows(len(index), getattr(limits, self.limit_field), rng)
         matrix = standardize(raw)[rows]
@@ -157,7 +164,10 @@ class TSNEEmbedding(_Embedding):
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
         perplexity = min(params["perplexity"], max(1.0, (len(matrix) - 1) / 3.0))
-        return TSNE(n_components=2, perplexity=perplexity, init="pca", random_state=seed).fit_transform(matrix)
+        # Bounded iterations and threads: unbounded OpenMP threads made run time swing 14–84 s on busy machines.
+        with threadpool_limits(limits=TSNE_THREADS):
+            return TSNE(n_components=2, perplexity=perplexity, init="pca", random_state=seed,
+                        max_iter=TSNE_MAX_ITER).fit_transform(matrix)
 
 
 @register

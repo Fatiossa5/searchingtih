@@ -22,15 +22,15 @@ htmlcov/
 .tox/
 
 # --- Datasets (never commit user data) ---
-datasets/
-data/
+/datasets/
+/data/
 *.zip
 *.tar
 *.tar.gz
 
 # --- Generated output ---
-reports/
-output/
+/reports/
+/output/
 *.report.html
 benchmarks/results/
 
@@ -48,3 +48,7 @@ desktop.ini
 # --- Secrets ---
 .env
 .env.*
+
+# --- Misc ---
+*.log
+.ipynb_checkpoints/

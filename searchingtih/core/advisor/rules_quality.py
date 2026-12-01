@@ -14,9 +14,9 @@ def _files_of(result, file_ids) -> list[str]:
     return [str(files.loc[int(i)]) for i in file_ids]
 
 
-def _finding_files(findings: pd.DataFrame, code: str) -> list[str]:
-    """Distinct files of a finding code, most findings first."""
-    subset = findings[findings["code"] == code]
+def _finding_files(findings: pd.DataFrame, code: str, exclude_ids=()) -> list[str]:
+    """Distinct files of a finding code, most findings first (``exclude_ids`` are left out)."""
+    subset = findings[(findings["code"] == code) & ~findings["file_id"].isin(list(exclude_ids))]
     return subset["file"].astype(str).value_counts().index.tolist()
 
 
@@ -38,6 +38,9 @@ def dropped_images(ctx: AdvisorContext) -> list[Recommendation]:
 def box_findings(ctx: AdvisorContext) -> list[Recommendation]:
     """Duplicate and conflicting boxes, boxes crossing the border."""
     findings = ctx.result.validation.findings
+    # Images Ultralytics drops anyway are covered by fix_corrupt_labels; do not list them twice.
+    dropped = ctx.result.validation.dropped_file_ids
+    findings = findings[~findings["file_id"].isin(dropped)]
     limits = ctx.rules["data_quality"]
     recs = []
     table = [
@@ -80,21 +83,28 @@ def leakage(ctx: AdvisorContext) -> list[Recommendation]:
         return []
     groups = result.leakage.groups
     limit = ctx.rules["data_quality"]["max_listed_files"]
+    files_with_boxes = result.dataset.files[result.dataset.files["n_boxes"] > 0]
+    split_sizes = files_with_boxes["split"].astype(str).value_counts()
+    reported: set[int] = set()   # a file is reported once (first pair, exact before coarse)
     recs = []
-    for row in result.leakage.pairs.itertuples():
+    for row in result.leakage.pairs.itertuples():   # ordered: exact first, then split order
         if row.files == 0 or (row.level == "coarse" and not ctx.rules["leakage"]["report_coarse"]):
             continue
         level = groups[groups["level"] == row.level]
-        # Only groups that link this very pair: a member in split a and the listed files in split b.
+        # Only groups linking this very pair: a member in split a and the listed files in split b.
         linked = set(level.loc[level["split"] == row.a, "group_id"])
-        in_b = level[(level["split"] == row.b) & level["group_id"].isin(linked)]
+        in_b = level[(level["split"] == row.b) & level["group_id"].isin(linked) & ~level["file_id"].isin(reported)]
+        if in_b.empty:
+            continue
+        reported.update(in_b["file_id"].astype(int))
         files, total = truncated(in_b["file"].astype(str).tolist(), limit)
+        high = int(in_b["high_confidence"].sum())
         exact = row.level == "exact"
-        severity = Severity.ERROR if exact and row.high_confidence > 0 else Severity.WARNING
+        severity = Severity.ERROR if exact and high > 0 else Severity.WARNING
         recs.append(Recommendation("remove_leakage_exact" if exact else "review_leakage_coarse", "leakage", severity,
-                                   {"a": row.a, "b": row.b, "count": int(row.files),
-                                    "high": int(row.high_confidence), "percent": float(row.b_pct)},
-                                   files, max(total, int(row.files))))
+                                   {"a": row.a, "b": row.b, "count": total, "high": high,
+                                    "percent": 100.0 * total / max(1, int(split_sizes.get(row.b, 0)))},
+                                   files, total))
     within = result.leakage.within_split
     for row in within[(within["level"] == "exact") & (within["duplicates"] > 0)].itertuples():
         recs.append(Recommendation("remove_duplicate_images", "leakage", Severity.WARNING,
@@ -112,12 +122,13 @@ def split_classes(ctx: AdvisorContext) -> list[Recommendation]:
     rules = ctx.rules["splits"]
     images = result.distribution.class_images
     recs = []
+    absent: dict[int, list[tuple[str, int]]] = {}
     for row in consistency.itertuples():
         name = names[row.class_id] if row.class_id < len(names) else str(row.class_id)
         base = {"class_name": name, "split": row.split, "train_count": int(row.train_count),
                 "split_count": int(row.split_count)}
         if row.absent_in_train:
-            recs.append(Recommendation("class_missing_in_train", "splits", Severity.ERROR, base))
+            absent.setdefault(row.class_id, []).append((row.split, int(row.split_count)))
         elif row.missing:
             recs.append(Recommendation("class_missing_in_eval", "splits", Severity.WARNING, base))
         else:
@@ -129,6 +140,11 @@ def split_classes(ctx: AdvisorContext) -> list[Recommendation]:
                 recs.append(Recommendation("split_share_inconsistent", "splits", Severity.INFO,
                                            {**base, "train_pct": float(row.train_pct),
                                             "split_pct": float(row.split_pct)}))
+    for class_id, where in absent.items():   # one recommendation per class, however many splits
+        name = names[class_id] if class_id < len(names) else str(class_id)
+        recs.insert(0, Recommendation("class_missing_in_train", "splits", Severity.ERROR, {
+            "class_name": name, "split": ", ".join(split for split, _ in where),
+            "split_count": sum(count for _, count in where), "train_count": 0}))
     return recs
 
 

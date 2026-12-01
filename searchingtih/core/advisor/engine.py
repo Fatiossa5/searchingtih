@@ -44,12 +44,15 @@ def load_rules(path: str | Path | None = None) -> dict[str, Any]:
         if path is None:
             text = resources.files("searchingtih.core.advisor").joinpath("rules.yaml").read_text(encoding="utf-8")
         else:
-            file = Path(path)
-            if file.stat().st_size > MAX_RULES_BYTES:
+            with Path(path).open("rb") as handle:
+                raw = handle.read(MAX_RULES_BYTES + 1)
+            if len(raw) > MAX_RULES_BYTES:
                 raise SearchingtihError("rules_invalid", detail="size")
-            text = file.read_text(encoding="utf-8")
+            text = raw.decode("utf-8")
+        if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader)):
+            raise SearchingtihError("rules_invalid", detail="alias")
         data = yaml.safe_load(text)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError, ValueError, TypeError) as exc:
         raise SearchingtihError("rules_invalid", detail=type(exc).__name__) from exc
     if not isinstance(data, dict):
         raise SearchingtihError("rules_invalid", detail="root")

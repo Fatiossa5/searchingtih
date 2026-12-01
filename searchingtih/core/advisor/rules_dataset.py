@@ -40,7 +40,8 @@ def balance(ctx: AdvisorContext) -> list[Recommendation]:
     present = boxes[boxes > 0]
     method = ctx.options.balancing_target
     target = balance_target(present, method, ctx.options.target_ratio)
-    severity = Severity.ERROR if stat.ratio >= rules["error_ratio"] else Severity.WARNING
+    # Long-tailed datasets (e.g. COCO) are trainable: imbalance is advice, never a blocking error.
+    severity = Severity.WARNING
     names = result.dataset.class_names
     recs = []
     for class_id, count in present[present < target].sort_values().items():
@@ -109,18 +110,21 @@ def _algorithm(result, algorithm_id: str):
 @rule("outlier_boxes")
 def outlier_boxes(ctx: AdvisorContext) -> list[Recommendation]:
     """Candidate mis-drawn boxes found by Isolation Forest / LOF (a review list, not a count of errors)."""
-    recs = []
     limit = ctx.rules["outliers"]["max_listed_files"]
-    for algorithm_id in ("isolation_forest", "lof"):
-        found = _algorithm(ctx.result, algorithm_id)
-        if found is None or found.tables["outliers"].empty:
-            continue
-        table = found.tables["outliers"]
-        files, total = truncated(list(dict.fromkeys(table["file"].astype(str))), limit)
-        recs.append(Recommendation("review_outlier_boxes", "outliers", Severity.INFO,
-                                   {"algorithm_key": f"algo.{algorithm_id}.name", "count": int(found.n_findings),
-                                    "contamination": found.params.get("contamination_pct")}, files, total))
-    return recs
+    found = [r for r in (_algorithm(ctx.result, a) for a in ("isolation_forest", "lof"))
+             if r is not None and not r.tables["outliers"].empty]
+    if not found:
+        return []
+    # One review list: boxes flagged by both algorithms first, then the rest by score order.
+    lists = [list(dict.fromkeys(r.tables["outliers"]["file"].astype(str))) for r in found]
+    both = [f for f in lists[0] if len(lists) > 1 and f in set(lists[1])]
+    merged = list(dict.fromkeys(both + [f for files in lists for f in files]))
+    files, total = truncated(merged, limit)
+    code = "review_outlier_boxes" if len(found) == 1 else "review_outlier_boxes_both"
+    return [Recommendation(code, "outliers", Severity.INFO,
+                           {"algorithm_key": f"algo.{found[0].algorithm}.name", "count": total,
+                            "both": len(both), "contamination": found[0].params.get("contamination_pct")},
+                           files, total)]
 
 
 @rule("out_of_distribution")

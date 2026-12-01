@@ -456,19 +456,18 @@ def test_balance_at_warn_ratio_is_warning(make_dataset: MakeDataset) -> None:
     assert rec.params["images"] == 2 and rec.params["ratio"] == pytest.approx(3.0)
 
 
-@pytest.mark.parametrize("n_a, severity", [(9, Severity.WARNING), (10, Severity.ERROR)])
+@pytest.mark.parametrize("n_a, severity", [(9, Severity.WARNING), (10, Severity.WARNING), (50, Severity.WARNING)])
 def test_balance_error_ratio(make_dataset: MakeDataset, n_a: int, severity: Severity) -> None:
-    """Ratio 9 stays a WARNING; ratio 10 (= error_ratio) becomes an ERROR."""
+    """Imbalance is advice, never a blocking error (long-tailed datasets are trainable)."""
     [rec] = recs(_balance_dataset(make_dataset, n_a, 1), "add_class_samples")
     assert rec.severity is severity
 
 
 def test_balance_thresholds_from_rules(make_dataset: MakeDataset) -> None:
-    """warn_ratio 4 silences ratio 3; error_ratio 3 turns it into an ERROR."""
+    """warn_ratio 4 silences ratio 3; the default warn_ratio 3 reports it."""
     result = _balance_dataset(make_dataset, 6, 2)
     assert not recs(advise(result, rules=rules_with((("balance", "warn_ratio"), 4.0))), "add_class_samples")
-    [rec] = recs(advise(result, rules=rules_with((("balance", "error_ratio"), 3.0))), "add_class_samples")
-    assert rec.severity is Severity.ERROR
+    assert recs(advise(result), "add_class_samples")
 
 
 # --------------------------------------------------------------------------- small_objects
@@ -559,11 +558,11 @@ def _background_train(n_files: int, n_empty: int) -> dict[str, list[str]]:
 @pytest.mark.parametrize("n_empty, expected", [
     (0, "add_background_images"),         # 0 % < 1 %
     (1, None),                            # 1 % – inclusive
-    (15, None),                           # 15 % – inclusive
-    (16, "too_many_background_images"),   # 16 % > 15 %
+    (10, None),                           # 10 % – inclusive
+    (11, "too_many_background_images"),   # 11 % > 10 %
 ])
 def test_background_share_bounds(make_dataset: MakeDataset, n_empty: int, expected: str | None) -> None:
-    """Background share of 100 train files is compared with [min_pct, max_pct] = [1, 15]."""
+    """Background share of 100 train files is compared with [min_pct, max_pct] = [1, 10]."""
     result = analyse(make_dataset, ["a"], {"train": _background_train(100, n_empty)})
     found = codes(result) & {"add_background_images", "too_many_background_images"}
     assert found == ({expected} if expected else set())
@@ -595,15 +594,17 @@ def test_outlier_boxes_failed_or_empty_gives_nothing(plain) -> None:
 
 
 def test_outlier_boxes_from_injected_results(plain) -> None:
-    """One recommendation per algorithm; files deduplicated in order and truncated to max_listed_files."""
+    """IF and LOF give one merged review list: files flagged by both first, deduplicated, truncated."""
     fake = with_algorithms(plain, _fake_outliers("isolation_forest", ["a.txt", "a.txt", "b.txt", "c.txt"]),
-                           _fake_outliers("lof", ["z.txt"]))
+                           _fake_outliers("lof", ["z.txt", "c.txt"]))
     advice = advise(fake, rules=rules_with((("outliers", "max_listed_files"), 2)))
-    by_algo = {r.params["algorithm_key"]: r for r in recs(advice, "review_outlier_boxes")}
-    iforest = by_algo["algo.isolation_forest.name"]
-    assert iforest.severity is Severity.INFO and iforest.params["count"] == 4
-    assert iforest.files == ("a.txt", "b.txt") and iforest.n_files == 3
-    assert by_algo["algo.lof.name"].files == ("z.txt",)
+    assert not recs(advice, "review_outlier_boxes")
+    [rec] = recs(advice, "review_outlier_boxes_both")
+    assert rec.severity is Severity.INFO and rec.params["both"] == 1
+    assert rec.files == ("c.txt", "a.txt") and rec.n_files == 4 and rec.params["count"] == 4
+    only_if = advise(with_algorithms(plain, _fake_outliers("isolation_forest", ["a.txt"])))
+    [single] = recs(only_if, "review_outlier_boxes")
+    assert single.params["algorithm_key"] == "algo.isolation_forest.name"
 
 
 def test_outlier_boxes_real_isolation_forest(make_dataset: MakeDataset) -> None:
@@ -752,14 +753,18 @@ def test_model_imgsz_small_objects(make_dataset: MakeDataset, small_heavy) -> No
     """Small objects suggest larger imgsz; known resolutions only allow sizes ≤ the longest side."""
     assumed = small_heavy.model_advice
     assert assumed.imgsz == 640 and assumed.imgsz_alternatives == (960, 1280)
-    assert reason(assumed, "imgsz_small_objects").params["assumed"] is True
+    assert reason(assumed, "imgsz_small_objects").params["base"] == 640
     splits = {"train": _sized_train(10, 0), "valid": _sized_train(2, 0)}
     known = analyse(make_dataset, ["a"], splits, name="k1000",
                     geometry=GeometryOptions(image_width=1000, image_height=1000)).model_advice
-    assert known.imgsz_alternatives == (960,) and reason(known, "imgsz_small_objects").params["imgsz"] == 960
+    # Standard sizes below the native size, plus the native size itself (rounded to the stride).
+    assert known.imgsz_alternatives == (960, 1024) and reason(known, "imgsz_small_objects").params["imgsz"] == 960
     capped = analyse(make_dataset, ["a"], splits, name="k900",
                      geometry=GeometryOptions(image_width=900, image_height=900)).model_advice
-    assert capped.imgsz_alternatives == () and "imgsz_default" in reason_codes(capped)
+    assert capped.imgsz_alternatives == (928,) and "imgsz_default" not in reason_codes(capped)
+    native = analyse(make_dataset, ["a"], splits, name="k660",
+                     geometry=GeometryOptions(image_width=660, image_height=660)).model_advice
+    assert native.imgsz_alternatives == (672,)
 
 
 def test_model_imgsz_default_without_small_objects(plain) -> None:

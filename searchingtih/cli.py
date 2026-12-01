@@ -91,17 +91,26 @@ def _progress_printer(t: Translator):
     return show
 
 
+def _check_output_path(out: Path, args: argparse.Namespace) -> None:
+    """Refuse report paths inside the dataset or equal to the settings file (never damage inputs)."""
+    dataset = Path(args.path).resolve()
+    protected = [Path(p).resolve() for p in (args.config, args.save_config) if p]
+    if out == dataset or dataset in out.parents or out in protected:
+        raise SearchingtihError("unsafe_output_path", path=str(out))
+
+
 def _analyze(args: argparse.Namespace) -> int:
     from searchingtih.core.pipeline import run_analysis   # heavy imports only when needed
     from searchingtih.report.render import write_report
 
     t = Translator(args.lang)
     config = _config_from_args(args)
-    if args.save_config:
-        save_config(config, args.save_config)
+    out = (Path(args.out) if args.out else Path.cwd() / f"{Path(args.path).resolve().name}_report.html").resolve()
+    _check_output_path(out, args)
     result = run_analysis(args.path, config, progress=None if args.quiet else _progress_printer(t))
-    out = Path(args.out) if args.out else Path.cwd() / f"{result.dataset.name}_report.html"
     write_report(result, out, args.lang)
+    if args.save_config:   # only after a successful analysis
+        save_config(config, args.save_config)
     errors = sum(1 for r in result.recommendations if r.severity.value == "error")
     print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=errors))
     return 0

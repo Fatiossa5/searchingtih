@@ -7,6 +7,7 @@ YAML is parsed exclusively with :func:`yaml.safe_load`; documents using aliases 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -123,7 +124,8 @@ def parse_classes_txt(text: str, source: str, issues: list[Issue], max_chars: in
     Returns:
         Class names. Trailing blank lines are ignored; blank lines in the middle get a placeholder.
     """
-    lines = [line.strip() for line in text.splitlines()]
+    # Split on real line breaks only: str.splitlines() also splits on \f, \v, \x1c… and would shift ids.
+    lines = [line.strip() for line in re.split(r"\r\n|\r|\n", text)]
     while lines and not lines[-1]:
         lines.pop()
     names: list[str] = []

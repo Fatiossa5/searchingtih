@@ -146,9 +146,11 @@ def load_config(path: str | Path) -> AnalysisConfig:
     """
     path = Path(path)
     try:
-        if path.stat().st_size > MAX_CONFIG_BYTES:
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_CONFIG_BYTES + 1)   # bounded read (no stat/read race)
+        if len(raw) > MAX_CONFIG_BYTES:
             raise SearchingtihError("config_unreadable", path=str(path))
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise SearchingtihError("config_unreadable", path=str(path)) from exc
     return AnalysisConfig.from_dict(_require_mapping(data, "config"))

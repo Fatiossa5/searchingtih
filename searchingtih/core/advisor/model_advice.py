@@ -63,7 +63,8 @@ def _choose_size(n_images: int, small_pct: float, rules: Mapping[str, Any], size
                  vram: float | None, reasons: list[Reason]) -> str:
     index = MODEL_SIZES.index(_pick(rules["size_by_images"], "max_images", n_images)["size"])
     reasons.append(Reason("size_by_images", {"images": n_images, "size": MODEL_SIZES[index]}))
-    if rules["small_objects_step_up"] and small_pct >= size_rules["small_pct_warn"] and index < 3:
+    step_up_limit = MODEL_SIZES.index(rules["step_up_max_size"])
+    if rules["small_objects_step_up"] and small_pct >= size_rules["small_pct_warn"] and index < step_up_limit:
         index += 1
         reasons.append(Reason("size_step_up_small", {"percent": small_pct, "size": MODEL_SIZES[index]}))
     if vram is not None:
@@ -83,23 +84,35 @@ def _choose_imgsz(result, small_pct: float, tiny_pct: float, rules: Mapping[str,
         imgsz = math.ceil(longest / STRIDE) * STRIDE
         reasons.append(Reason("imgsz_small_images", {"longest": longest, "imgsz": imgsz}))
         return imgsz, ()
-    if small_pct >= size_rules["small_pct_warn"] or tiny_pct >= size_rules["tiny_pct_warn"]:
-        larger = tuple(s for s in rules["large_imgsz"] if geometry.resolution_assumed or s <= longest)
+    if small_pct >= size_rules["small_pct_warn"]:
+        if geometry.resolution_assumed:
+            larger = tuple(rules["large_imgsz"])
+        else:
+            # Never beyond the real image size; the native size itself is the best larger option.
+            native = math.ceil(longest / STRIDE) * STRIDE
+            larger = tuple(dict.fromkeys([s for s in rules["large_imgsz"] if s < native] + [min(native, max(rules["large_imgsz"]))]))
+            larger = tuple(s for s in larger if s > base)
         if larger:
-            reasons.append(Reason("imgsz_small_objects", {"percent": small_pct, "imgsz": larger[0],
-                                                          "assumed": geometry.resolution_assumed}))
+            reasons.append(Reason("imgsz_small_objects", {"percent": small_pct, "imgsz": larger[0], "base": base}))
             return base, larger
+        reasons.append(Reason("imgsz_native_limit", {"percent": small_pct, "imgsz": base, "longest": longest}))
+        return base, ()
+    if tiny_pct >= size_rules["tiny_pct_warn"]:
+        reasons.append(Reason("imgsz_tiny_review", {"percent": tiny_pct}))
+        return base, ()
     reasons.append(Reason("imgsz_default", {"imgsz": base}))
     return base, ()
 
 
-def _choose_batch(size: str, imgsz: int, vram: float | None, rules: Mapping[str, Any],
+def _choose_batch(size: str, imgsz: int, vram: float | None, n_images: int, rules: Mapping[str, Any],
                   reasons: list[Reason]) -> tuple[int | None, tuple[int, int] | None]:
     if vram is None:
         low, high = rules["batch_range_without_vram"]
         reasons.append(Reason("batch_range_auto", {"low": low, "high": high}))
         return None, (int(low), int(high))
     estimate = vram * rules["batch_per_gb_at_640"][size] * (640 / imgsz) ** 2
+    # Cap: very large batches leave too few optimizer steps per epoch on small datasets.
+    estimate = min(estimate, rules["batch_max"], max(1.0, n_images / rules["min_steps_per_epoch"]))
     batch = 2 ** int(math.floor(math.log2(estimate))) if estimate >= 1 else 1
     reasons.append(Reason("batch_from_vram", {"vram": vram, "batch": batch, "size": size, "imgsz": imgsz}))
     return batch, None
@@ -152,7 +165,7 @@ def suggest_model(result, rules: Mapping[str, Any], options) -> ModelAdvice:
     vram = options.gpu_vram_gb
     size = _choose_size(n_images, small_pct, model_rules, size_rules, vram, reasons)
     imgsz, alternatives = _choose_imgsz(result, small_pct, tiny_pct, model_rules, size_rules, reasons)
-    batch, batch_range = _choose_batch(size, imgsz, vram, model_rules, reasons)
+    batch, batch_range = _choose_batch(size, imgsz, vram, n_images, model_rules, reasons)
     epochs_row = _pick(model_rules["epochs_by_images"], "max_images", n_images)
     reasons.append(Reason("epochs_by_images", {"images": n_images, "min": epochs_row["min"], "max": epochs_row["max"],
                                                "patience": model_rules["patience"]}))

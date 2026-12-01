@@ -9,12 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+import matplotlib
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 
 from searchingtih.report.theme import LIGHT, ChartTheme
+
+# Class names are user data: never interpret "$...$" as mathtext (a name like "$x_{$" crashed rendering).
+matplotlib.rcParams["text.parse_math"] = False
 
 #: ``t(key, **params) -> str`` translator function.
 Translate = Callable[..., str]

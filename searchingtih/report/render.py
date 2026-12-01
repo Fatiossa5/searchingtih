@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -313,5 +314,9 @@ def render_html(result: AnalysisResult, language: str = "tr") -> str:
 def write_report(result: AnalysisResult, path: str | Path, language: str = "tr") -> Path:
     """Render and write the report as UTF-8; returns the written path."""
     path = Path(path)
-    path.write_text(render_html(result, language), encoding="utf-8")
+    html = render_html(result, language)
+    # Write to a temporary file next to the target, then replace: no half-written reports.
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(html, encoding="utf-8")
+    os.replace(temporary, path)
     return path

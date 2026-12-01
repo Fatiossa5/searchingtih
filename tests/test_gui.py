@@ -71,11 +71,12 @@ def test_analysis_runs_in_background_and_updates_pages(app, make_dataset, errors
     window.state.add_dataset(_dataset(make_dataset))
     window.start_analysis()
     assert window.runner.busy                     # work happens off the UI thread
+    assert window.pages.currentWidget().widget() is window.results_page   # results shown on their own page
     _wait(app, window)
     entry = window.state.current_entry()
     assert entry.status == "done" and entry.result is not None and not errors
-    assert window.dashboard.card_images.value.text() == "75"
-    assert window.dashboard.results_table.rowCount() == len(entry.result.algorithms)
+    assert window.results_page.card_images.value.text() == "75"
+    assert window.results_page.results_table.rowCount() == len(entry.result.algorithms)
     window.state.set_language("en")                # rebuild keeps results
     app.processEvents()
     assert window.state.current_entry().result is entry.result

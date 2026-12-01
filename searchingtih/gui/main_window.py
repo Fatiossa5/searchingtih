@@ -19,8 +19,9 @@ from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
 from searchingtih.gui.persistence import save_state
-from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ResultsPage, ValidationPage,
-                                                choose_report_path, show_error)
+from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ValidationPage, choose_report_path,
+                                                show_error)
+from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState
 from searchingtih.gui.widgets.wheel_guard import install_wheel_guard
@@ -33,6 +34,7 @@ from searchingtih.report.render import check_output_path, write_report
 #: Sidebar entries (page key → i18n key), in the reference order.
 NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
+NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
 STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
 
 
@@ -114,8 +116,9 @@ class MainWindow(QMainWindow):
         self.compare_page = ComparePage(self.state, self.t)
         self.compare_page.error.connect(lambda exc: show_error(self, self.t, exc))
         self.compare_page.report_requested.connect(self.create_compare_report)
+        self.results_page = ResultsPage(self.state, self.t)
         for page in (self.datasets_page, ValidationPage(self.state, self.t), self.dashboard,
-                     ResultsPage(self.state, self.t), self.compare_page, self.reports_page):
+                     self.results_page, self.compare_page, self.reports_page):
             self.pages.addWidget(_scrolled(page))
         body.addWidget(self.pages, 1)
         outer.addLayout(body, 1)
@@ -248,6 +251,7 @@ class MainWindow(QMainWindow):
         self._set_running(True)
         self._running_entry = entry
         self.runner.start(entry.path, self.state.config)
+        self._go(NAV_INDEX["results"])     # results appear there when the analysis finishes
 
     def _on_progress(self, stage: str, fraction: float, detail: str) -> None:
         text = self.t(f"stage.{stage}")

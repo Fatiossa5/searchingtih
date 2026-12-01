@@ -1,8 +1,6 @@
-"""Main 'Algorithms' page, laid out like the UI reference.
+"""'Algorithms' page: algorithm cards, their parameters, dataset/training information and the start button.
 
-Left: algorithm cards, parameters, start button, findings/duration chart.
-Right: dataset summary cards and the class distribution chart.
-Bottom: analysis results table.
+Results are shown on the separate 'Results' page (results_page.py) after the analysis.
 """
 
 from __future__ import annotations
@@ -12,21 +10,19 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QPushButton, QSpinBox, QDoubleSpinBox,
-                               QVBoxLayout, QWidget)
+                               QWidget)
 
 from searchingtih.core.algorithms import get_algorithm, list_algorithms
 from searchingtih.core.options import BALANCING_TARGETS, AdvisorOptions, GeometryOptions
 from searchingtih.gui.state import AppState
 from searchingtih.gui.widgets.algorithms import AlgorithmCard, ParamForm
-from searchingtih.gui.widgets.common import ChartView, DataTable, StatCard, panel
-from searchingtih.report import charts
-from searchingtih.report.theme import DARK
+from searchingtih.gui.widgets.common import panel
 
 Translate = Callable[..., str]
 
 
 class DashboardPage(QWidget):
-    """Algorithm selection + summary + results (the reference screen)."""
+    """Algorithm and parameter selection."""
 
     start_requested = Signal()
 
@@ -42,12 +38,7 @@ class DashboardPage(QWidget):
         root.setHorizontalSpacing(14)
         root.setVerticalSpacing(14)
         root.addWidget(self._selection_panel(), 0, 0)
-        root.addWidget(self._summary_panel(), 0, 1, 2, 1)
-        root.addWidget(self._comparison_panel(), 1, 0)
-        root.addWidget(self._results_panel(), 2, 0, 1, 2)
-        root.setColumnStretch(0, 3)
-        root.setColumnStretch(1, 2)
-        root.setRowStretch(2, 1)
+        root.setRowStretch(1, 1)
         state.current_changed.connect(self.refresh)
         self.refresh()
 
@@ -117,35 +108,6 @@ class DashboardPage(QWidget):
         layout.addStretch(1)
         return box
 
-    def _summary_panel(self) -> QWidget:
-        frame, layout, _ = panel(self.t("gui.dashboard.summary"))
-        cards = QHBoxLayout()
-        self.card_images, self.card_classes, self.card_bad = StatCard(), StatCard(), StatCard()
-        for card in (self.card_images, self.card_classes, self.card_bad):
-            cards.addWidget(card)
-        layout.addLayout(cards)
-        dist_box, dist_layout, _ = panel(self.t("gui.dashboard.class_distribution"))
-        self.class_chart = ChartView(self.t("gui.dashboard.no_result"))
-        dist_layout.addWidget(self.class_chart)
-        layout.addWidget(dist_box, 1)
-        return frame
-
-    def _comparison_panel(self) -> QWidget:
-        frame, layout, _ = panel(self.t("gui.dashboard.comparison"))
-        row = QHBoxLayout()
-        self.findings_chart = ChartView(self.t("gui.dashboard.no_result"))
-        self.duration_chart = ChartView("")
-        row.addWidget(self.findings_chart)
-        row.addWidget(self.duration_chart)
-        layout.addLayout(row)
-        return frame
-
-    def _results_panel(self) -> QWidget:
-        frame, layout, _ = panel(self.t("gui.dashboard.results"))
-        self.results_table = DataTable()
-        layout.addWidget(self.results_table)
-        return frame
-
     # ------------------------------------------------------------------ events
     def _selection(self):
         return self.state.config.algorithms
@@ -187,38 +149,4 @@ class DashboardPage(QWidget):
 
     # ------------------------------------------------------------------ view
     def refresh(self) -> None:
-        entry = self.state.current_entry()
-        result = entry.result if entry else None
-        self.start_button.setEnabled(entry is not None and not self._running)
-        if result is None:
-            self.card_images.set(self.t("gui.card.images"), "–")
-            self.card_classes.set(self.t("gui.card.classes"), "–")
-            self.card_bad.set(self.t("gui.card.bad_lines"), "–")
-            self.class_chart.set_placeholder(self.t("gui.dashboard.no_result"))
-            self.findings_chart.set_placeholder(self.t("gui.dashboard.no_result"))
-            self.duration_chart.set_placeholder("")
-            self.results_table.fill([], [])
-            return
-        self.card_images.set(self.t("gui.card.images"), f"{result.dataset.num_label_files:,}".replace(",", " "))
-        self.card_classes.set(self.t("gui.card.classes"), str(result.dataset.num_classes))
-        self.card_bad.set(self.t("gui.card.bad_lines"), f"{result.validation.n_bad_lines:,}".replace(",", " "))
-        splits = list(result.dataset.splits)
-        self.class_chart.set_figure(charts.class_distribution(result.distribution.class_boxes,
-                                                              result.dataset.class_names, splits, self.t, DARK))
-        algos = result.algorithms
-        names = [self.t(f"algo.{a.algorithm}.name") for a in algos]
-        if algos:
-            self.findings_chart.set_figure(charts.algorithm_bars(names, [a.n_findings for a in algos],
-                                                                 self.t("report.axis.findings"), self.t, DARK))
-            self.duration_chart.set_figure(charts.algorithm_bars(names, [round(a.duration_s, 2) for a in algos],
-                                                                 self.t("report.axis.seconds"), self.t, DARK))
-        else:
-            self.findings_chart.set_placeholder(self.t("gui.dashboard.no_algorithms"))
-            self.duration_chart.set_placeholder("")
-        rows = [[self.t(f"algo.{a.algorithm}.name"), a.n_findings, self.t(f"algo.{a.algorithm}.finding"),
-                 round(a.duration_s, 2),
-                 self.t(f"error.{a.error}", **a.error_params) if a.error else self.t("gui.dashboard.ok")]
-                for a in algos]
-        self.results_table.fill([self.t("report.col.algorithm"), self.t("report.col.findings"),
-                                 self.t("report.col.finding_meaning"), self.t("report.col.duration"),
-                                 self.t("report.col.status")], rows)
+        self.start_button.setEnabled(self.state.current_entry() is not None and not self._running)

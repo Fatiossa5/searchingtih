@@ -406,6 +406,8 @@
   "gui.card.images": "Görsel (etiket dosyası)",
   "gui.card.classes": "Sınıf sayısı",
   "gui.card.bad_lines": "Hatalı satır",
+  "gui.card.objects": "Nesne (kutu)",
+  "gui.card.recommendations": "Öneri",
   "gui.dashboard.selection": "Algoritma Seçimi",
   "gui.dashboard.parameters": "Parametreler",
   "gui.dashboard.dataset_settings": "Veri seti ve eğitim bilgisi",

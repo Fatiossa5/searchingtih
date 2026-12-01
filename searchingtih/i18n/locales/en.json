@@ -406,6 +406,8 @@
   "gui.card.images": "Images (label files)",
   "gui.card.classes": "Classes",
   "gui.card.bad_lines": "Invalid lines",
+  "gui.card.objects": "Objects (boxes)",
+  "gui.card.recommendations": "Recommendations",
   "gui.dashboard.selection": "Algorithm Selection",
   "gui.dashboard.parameters": "Parameters",
   "gui.dashboard.dataset_settings": "Dataset and training info",

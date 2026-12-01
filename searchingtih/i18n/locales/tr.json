@@ -40,5 +40,18 @@
   "issue.too_many_bad_lines": "Bu dosyada {count} hatalı satır daha var (ilk satırlar ayrı ayrı listelendi).",
   "issue.dir_read_error": "Klasör okunamadı ({reason}); içindeki dosyalar analize dahil edilmedi.",
   "issue.class_file_unusable": "Sınıf dosyası bulundu ama kullanılamadı (yukarıdaki hataya bakın); sınıf adları etiketlerdeki id'lerden üretildi.",
-  "issue.missing_class_names": "{count} sınıfın adı boş veya eksik (id: {ids}); geçici adlar verildi."
+  "issue.missing_class_names": "{count} sınıfın adı boş veya eksik (id: {ids}); geçici adlar verildi.",
+  "issue.unknown_class_id": "Sınıf id'si {class_id} sınıf listesinde yok (Ultralytics bu görseli bozuk sayıp eğitimden çıkarır).",
+  "issue.coord_out_of_range": "Kutu merkezi 0–1 aralığı dışında (Ultralytics bu görseli bozuk sayıp eğitimden çıkarır).",
+  "issue.non_positive_size": "Kutunun genişliği veya yüksekliği sıfır ya da negatif (negatifse Ultralytics görseli eğitimden çıkarır).",
+  "issue.size_too_large": "Kutunun genişliği veya yüksekliği 1'den büyük; koordinatlar normalize edilmemiş olabilir (Ultralytics görseli eğitimden çıkarır).",
+  "issue.box_exceeds_image": "Kutu görsel sınırlarının dışına taşıyor (eğitimde kırpılır; çizim hatası olabilir).",
+  "issue.duplicate_box": "{related_line}. satırla birebir aynı kutu (aynı sınıf).",
+  "issue.near_duplicate_box": "{related_line}. satırla neredeyse aynı kutu (aynı sınıf, IoU {value:.2f}).",
+  "issue.conflicting_class_box": "{related_line}. satırla aynı yerde farklı sınıf (IoU {value:.2f}); etiket çelişkisi olabilir.",
+  "issue.pairwise_check_skipped": "Dosyada {count} kutu var (sınır: {limit}); tekrar eden kutu kontrolü atlandı.",
+  "issue.unused_class": "'{name}' (id {class_id}) sınıfı hiçbir geçerli kutuda kullanılmamış.",
+  "issue.background_images": "{count} boş etiket dosyası var (arka plan / negatif örnek); split'in %{percent}'i.",
+  "error.invalid_option": "Geçersiz ayar değeri: {name} = {value}",
+  "issue.images_dropped_in_training": "{count} görsel (%{percent}) hatalı etiket satırı içeriyor; Ultralytics bu görselleri bozuk sayıp eğitimde tamamen atlar."
 }

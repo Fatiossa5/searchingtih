@@ -40,5 +40,18 @@
   "issue.too_many_bad_lines": "This file has {count} more malformed lines (the first ones are listed individually).",
   "issue.dir_read_error": "Folder could not be read ({reason}); its files were not analysed.",
   "issue.class_file_unusable": "A class file was found but could not be used (see the error above); class names were generated from the ids in the labels.",
-  "issue.missing_class_names": "{count} classes have an empty or missing name (ids: {ids}); placeholders were used."
+  "issue.missing_class_names": "{count} classes have an empty or missing name (ids: {ids}); placeholders were used.",
+  "issue.unknown_class_id": "Class id {class_id} is not in the class list (Ultralytics treats this image as corrupt and skips it).",
+  "issue.coord_out_of_range": "Box center is outside the 0–1 range (Ultralytics treats this image as corrupt and skips it).",
+  "issue.non_positive_size": "Box width or height is zero or negative (if negative, Ultralytics skips the image).",
+  "issue.size_too_large": "Box width or height is greater than 1; coordinates may not be normalized (Ultralytics skips the image).",
+  "issue.box_exceeds_image": "Box extends beyond the image border (clipped during training; may be a drawing error).",
+  "issue.duplicate_box": "Exact duplicate of the box on line {related_line} (same class).",
+  "issue.near_duplicate_box": "Near-duplicate of the box on line {related_line} (same class, IoU {value:.2f}).",
+  "issue.conflicting_class_box": "Different class at the same place as line {related_line} (IoU {value:.2f}); possible label conflict.",
+  "issue.pairwise_check_skipped": "File has {count} boxes (limit: {limit}); the duplicate-box check was skipped.",
+  "issue.unused_class": "Class '{name}' (id {class_id}) is not used by any valid box.",
+  "issue.background_images": "{count} empty label files (background / negative samples); {percent}% of the split.",
+  "error.invalid_option": "Invalid setting value: {name} = {value}",
+  "issue.images_dropped_in_training": "{count} images ({percent}%) contain invalid label lines; Ultralytics treats them as corrupt and skips them entirely during training."
 }

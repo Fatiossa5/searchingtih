@@ -73,6 +73,6 @@ class Translator:
             return key
         try:
             return template.format(**params)
-        except (KeyError, IndexError, ValueError):
+        except (KeyError, IndexError, ValueError, TypeError):
             logger.warning("Bad placeholders for key %s with params %s", key, sorted(params))
             return template

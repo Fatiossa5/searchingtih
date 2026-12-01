@@ -27,6 +27,8 @@ matplotlib.rcParams["font.family"] = "sans-serif"
 MAX_ROWS = 200
 MAX_FILES_PER_REC = 20
 MAX_CLASS_HEATMAPS = 6
+#: Recommendations of one kind shown in full; further ones are listed compactly under the last one.
+MAX_SAME_CODE = 3
 SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
 
 
@@ -48,9 +50,14 @@ def _fmt(value: Any, digits: int = 1) -> str:
     if isinstance(value, (int, np.integer)):
         return f"{int(value):,}".replace(",", " ")
     if isinstance(value, (float, np.floating)):
+        value = float(value)
         if math.isinf(value):
             return "∞"
-        return f"{float(value):,.{digits}f}".replace(",", " ")
+        if value != 0 and abs(value) < 1:
+            return f"{value:.3g}"            # small values (coordinates, p, JS) keep 3 significant digits
+        if value.is_integer() and abs(value) < 1e15:
+            return f"{int(value):,}".replace(",", " ")
+        return f"{value:,.{digits}f}".replace(",", " ")
     return str(value)
 
 
@@ -78,7 +85,9 @@ class _Builder:
     def table(self, frame: pd.DataFrame, columns: dict[str, str], limit: int = MAX_ROWS) -> dict[str, Any]:
         """Render-ready table: translated headers, formatted cells, truncation note."""
         shown = frame.head(limit)
-        rows = [[_fmt(row[c]) for c in columns] for _, row in shown.iterrows()]
+        # Column-wise access keeps each column's dtype (iterrows would upcast ints to float).
+        cells = [[_fmt(v) for v in shown[c].tolist()] for c in columns]
+        rows = [list(row) for row in zip(*cells)] if cells else []
         return {"headers": [self.t(h) for h in columns.values()], "rows": rows,
                 "more": max(0, len(frame) - limit)}
 
@@ -115,9 +124,17 @@ class _Builder:
         return items
 
     def recommendations(self) -> list[dict[str, Any]]:
+        """Recommendations per category; beyond a few of the same kind, the rest are collapsed."""
         groups: dict[str, list[dict[str, Any]]] = {}
+        seen: dict[str, int] = {}
         for rec in self.r.recommendations:
+            seen[rec.code] = seen.get(rec.code, 0) + 1
+            if seen[rec.code] > MAX_SAME_CODE:
+                parent = [i for i in groups[rec.category] if i["code"] == rec.code][-1]
+                parent["similar"].append(self.t(rec.message_key, **rec.params))
+                continue
             groups.setdefault(rec.category, []).append({
+                "code": rec.code, "similar": [],
                 "severity": rec.severity.value, "icon": SEVERITY_ICON[rec.severity.value],
                 "severity_label": self.t(f"severity.{rec.severity.value}"),
                 "message": self.t(rec.message_key, **rec.params), "reason": self.t(rec.reason_key, **rec.params),
@@ -148,6 +165,8 @@ class _Builder:
         d = self.r.distribution
         boxes = d.class_boxes.copy()
         boxes.insert(0, "name", [self.class_name(i) for i in boxes.index])
+        for split in [*self.splits, "all"]:
+            boxes[f"img_{split}"] = d.class_images[split]
         imbalance = [{"split": self.t(f"split.{k}") if k != "all" else self.t("report.all"),
                       "text": self.t("report.imbalance", ratio=v.ratio, max_class=self.class_name(v.max_class_id),
                                      max_count=v.max_count, min_class=self.class_name(v.min_class_id), min_count=v.min_count)}
@@ -160,8 +179,11 @@ class _Builder:
         flagged["split"] = flagged["split"].map(lambda s: self.t(f"split.{s}"))
         result = {
             "class_chart": _svg(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
-            "class_table": self.table(boxes, {"name": "report.col.class", **{s: f"split.{s}" for s in self.splits},
-                                              "all": "report.all"}),
+            "class_table": self.table(boxes, {"name": "report.col.class",
+                                              **{s: f"report.col.objects_in.{s}" for s in self.splits},
+                                              "all": "report.col.objects_all",
+                                              **{f"img_{s}": f"report.col.images_in.{s}" for s in self.splits},
+                                              "img_all": "report.col.images_all"}),
             "imbalance": imbalance,
             "tests": self.table(tests, {"split": "report.col.split", "p": "report.col.p_value", "js": "report.col.js",
                                         "v": "report.col.cramers_v", "level": "report.col.shift",
@@ -185,12 +207,25 @@ class _Builder:
         top_classes = g.size_buckets.sort_values("n", ascending=False).index[:MAX_CLASS_HEATMAPS]
         heatmaps = [(self.class_name(int(c)), _svg(charts.center_heatmap(g.class_heatmaps[int(c)], self.t, size=2.4)))
                     for c in top_classes if int(c) in g.class_heatmaps]
+        width, height = g.histograms["width"], g.histograms["height"]
+        stats = g.size_stats.reset_index()
+        stats = stats[stats["metric"].isin(["width", "height"])].copy()
+        stats["name"] = [self.class_name(int(c)) for c in stats["class_id"]]
+        stats["metric"] = stats["metric"].map(lambda m: self.t(f"report.metric.{m}"))
         area = g.histograms["area_px"]
         aspect = g.histograms["aspect"]
         opts = self.r.config.geometry
         return {
             "heatmap": _svg(charts.center_heatmap(g.heatmap, self.t)),
             "class_heatmaps": heatmaps,
+            "width_chart": _svg(charts.linear_histogram(width.counts, width.edges, self.t("report.axis.width_norm"), self.t)),
+            "height_chart": _svg(charts.linear_histogram(height.counts, height.edges, self.t("report.axis.height_norm"), self.t)),
+            "size_stats": self.table(stats, {"name": "report.col.class", "metric": "report.col.metric",
+                                             "count": "report.col.objects", "mean": "report.col.mean",
+                                             "p5": "report.col.p5", "median": "report.col.median",
+                                             "p95": "report.col.p95", "max": "report.col.max"}),
+            "top_note": self.t("report.top_note", count=min(charts.MAX_BARS, len(g.train_size_buckets)),
+                               total=len(g.train_size_buckets)),
             "area_chart": _svg(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
                                                     reference_lines=(opts.small_area_px, opts.medium_area_px))),
             "aspect_chart": _svg(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
@@ -233,7 +268,7 @@ class _Builder:
         pairs = leak.pairs.assign(level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
                                   a=lambda f: f["a"].map(lambda s: self.t(f"split.{s}")),
                                   b=lambda f: f["b"].map(lambda s: self.t(f"split.{s}")))
-        groups = leak.groups[leak.groups["cross_split"]].assign(
+        groups = leak.groups[leak.groups["cross_split"]].sort_values(["level", "group_id", "split"], kind="stable").assign(
             level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
             split=lambda f: f["split"].map(lambda s: self.t(f"split.{s}")))
         return {
@@ -280,6 +315,8 @@ class _Builder:
         detail: dict[str, Any] = {"name": name, "tables": [], "chart": None}
         for table_name, frame in res.tables.items():
             frame = frame.copy()
+            if "split" in frame.columns:
+                frame["split"] = frame["split"].map(lambda s: self.t(f"split.{s}"))
             for column in ("class_id", "top_class", "dominant_class"):
                 if column in frame.columns:
                     frame[column] = [self.class_name(int(c)) if int(c) >= 0 else "–" for c in frame[column]]

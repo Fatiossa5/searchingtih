@@ -9,16 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-import matplotlib
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.ticker import FuncFormatter, NullFormatter
 from matplotlib.figure import Figure
 
 from searchingtih.report.theme import LIGHT, ChartTheme
-
-# Class names are user data: never interpret "$...$" as mathtext (a name like "$x_{$" crashed rendering).
-matplotlib.rcParams["text.parse_math"] = False
 
 #: ``t(key, **params) -> str`` translator function.
 Translate = Callable[..., str]
@@ -26,6 +23,24 @@ Translate = Callable[..., str]
 MAX_BARS = 25
 #: Co-occurrence heatmaps show at most this many classes.
 MAX_MATRIX = 20
+#: Scatter plots draw at most this many points (keeps SVG small and the canvas fast).
+MAX_POINTS = 4000
+#: Class names longer than this are shortened in charts (full names are in the tables).
+MAX_LABEL = 28
+
+
+def label(text: object) -> str:
+    """Chart-safe user text: shortened and with '$' escaped (never parsed as mathtext)."""
+    value = str(text)
+    if len(value) > MAX_LABEL:
+        value = value[:MAX_LABEL - 1] + "…"
+    return value.replace("$", r"\$")
+
+
+def _plain_log_axis(axis) -> None:
+    """Log-axis ticks as plain numbers (no mathtext powers)."""
+    axis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    axis.set_minor_formatter(NullFormatter())
 
 
 def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple[Figure, object]:
@@ -64,7 +79,7 @@ def _top_rows(table: pd.DataFrame, value_column: str, limit: int, other_label: s
     if len(ordered) <= limit:
         return ordered
     head, rest = ordered.iloc[:limit - 1], ordered.iloc[limit - 1:]
-    other = pd.DataFrame([rest.sum(numeric_only=True)], index=[other_label])
+    other = pd.DataFrame([rest.sum(numeric_only=True)], index=[f"{other_label} ({len(rest)})"])
     return pd.concat([head, other])
 
 
@@ -72,7 +87,7 @@ def class_distribution(class_boxes: pd.DataFrame, names: Sequence[str], splits: 
                        theme: ChartTheme = LIGHT) -> Figure:
     """Objects per class, one horizontal bar group per class and one series per split."""
     table = class_boxes[list(splits)].copy()
-    table.index = [names[i] if i < len(names) else str(i) for i in table.index]
+    table.index = [label(names[i]) if i < len(names) else str(i) for i in table.index]
     table["_total"] = table.sum(axis=1)
     table = _top_rows(table, "_total", MAX_BARS, t("report.other")).iloc[::-1]
     height = max(2.6, 0.32 * len(table) * max(1, len(splits)) ** 0.5 + 1.0)
@@ -92,14 +107,15 @@ def class_distribution(class_boxes: pd.DataFrame, names: Sequence[str], splits: 
 
 
 def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
-    """Share of images (%) with N objects, one line per split (shares make splits comparable)."""
+    """Share of images (%) with N objects: grouped bars per count (discrete values), one series per split."""
     fig, ax = _figure(theme)
-    for i, split in enumerate(splits):
-        if split not in hist.columns or hist[split].sum() == 0:
-            continue
+    present = [(i, s) for i, s in enumerate(splits) if s in hist.columns and hist[s].sum() > 0]
+    x = hist.index.to_numpy()
+    width = 0.8 / max(1, len(present))
+    for k, (i, split) in enumerate(present):
         share = 100.0 * hist[split] / hist[split].sum()
-        ax.plot(hist.index.to_numpy(), share.to_numpy(), color=theme.split_color(i), linewidth=2,
-                marker="o", markersize=3, label=t(f"split.{split}"))
+        ax.bar(x + (k - (len(present) - 1) / 2) * width, share.to_numpy(), width=width * 0.92,
+               color=theme.split_color(i), label=t(f"split.{split}"))
     ax.set_xlabel(t("report.axis.objects_per_image"))
     ax.set_ylabel(t("report.axis.images_pct"))
     if len(splits) > 1:
@@ -131,8 +147,20 @@ def log_histogram(counts: np.ndarray, edges: np.ndarray, xlabel: str, t: Transla
     widths = np.diff(edges)
     ax.bar(edges[:-1], counts, width=widths, align="edge", color=theme.accent, edgecolor=theme.surface, linewidth=0.6)
     ax.set_xscale("log")
+    _plain_log_axis(ax.xaxis)
     for value in reference_lines:
         ax.axvline(value, color=theme.ink_secondary, linewidth=1, linestyle="--")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(t("report.axis.boxes"))
+    return _finish(fig)
+
+
+def linear_histogram(counts: np.ndarray, edges: np.ndarray, xlabel: str, t: Translate,
+                     theme: ChartTheme = LIGHT) -> Figure:
+    """Single-series histogram on a linear axis (normalized widths/heights)."""
+    fig, ax = _figure(theme, 7.0, 2.8)
+    ax.bar(edges[:-1], counts, width=np.diff(edges), align="edge", color=theme.accent,
+           edgecolor=theme.surface, linewidth=0.6)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(t("report.axis.boxes"))
     return _finish(fig)
@@ -141,7 +169,7 @@ def log_histogram(counts: np.ndarray, edges: np.ndarray, xlabel: str, t: Transla
 def size_buckets(buckets: pd.DataFrame, names: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
     """Small / medium / large share per class as 100 % stacked bars (ordinal blue steps)."""
     table = buckets.copy()
-    table.index = [names[i] if i < len(names) else str(i) for i in table.index]
+    table.index = [label(names[i]) if i < len(names) else str(i) for i in table.index]
     table = table.sort_values("n", ascending=False, kind="stable").head(MAX_BARS).iloc[::-1]
     fig, ax = _figure(theme, 7.0, max(2.4, 0.3 * len(table) + 1.0))
     y = np.arange(len(table))
@@ -163,8 +191,12 @@ def size_buckets(buckets: pd.DataFrame, names: Sequence[str], t: Translate, them
 def cooccurrence(matrix: pd.DataFrame, names: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
     """Images containing both classes (most frequent classes only)."""
     order = np.argsort(-np.diag(matrix.to_numpy()), kind="stable")[:MAX_MATRIX]
-    sub = matrix.iloc[order, order]
-    labels = [names[i] if i < len(names) else str(i) for i in sub.index]
+    sub = matrix.iloc[order, order].astype(float)
+    # The diagonal (images with the class) dwarfs the pairs; hide it so co-occurrence is visible.
+    values = sub.to_numpy().copy()
+    np.fill_diagonal(values, np.nan)
+    sub = pd.DataFrame(values, index=sub.index, columns=sub.columns)
+    labels = [label(names[i]) if i < len(names) else str(i) for i in sub.index]
     size = max(3.6, 0.32 * len(labels) + 1.8)
     fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface)
     ax = fig.add_subplot(1, 1, 1)
@@ -190,7 +222,7 @@ def algorithm_bars(labels: Sequence[str], values: Sequence[float], xlabel: str, 
     ax.barh(y, values, height=0.6, color=theme.accent)
     for yi, value in zip(y, values):
         ax.text(value, yi, f"  {value:g}", va="center", fontsize=8, color=theme.ink_secondary)
-    ax.set_yticks(y, labels, fontsize=8.5, color=theme.ink)
+    ax.set_yticks(y, [label(text) for text in labels], fontsize=8.5, color=theme.ink)
     ax.set_xlabel(xlabel)
     ax.grid(axis="y", visible=False)
     ax.margins(x=0.15)
@@ -200,6 +232,8 @@ def algorithm_bars(labels: Sequence[str], values: Sequence[float], xlabel: str, 
 def embedding_scatter(points: pd.DataFrame, splits: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
     """2-D image map colored by split (three series at most: all-pairs-safe slots)."""
     fig, ax = _figure(theme, 6.0, 4.6)
+    if len(points) > MAX_POINTS:
+        points = points.sample(MAX_POINTS, random_state=0)
     for i, split in enumerate(splits):
         sub = points[points["split"] == split]
         if len(sub):

@@ -95,6 +95,7 @@
   <div class="meta">{{ dataset }} · {{ created }} · Searchingtih {{ version }}</div>
 
   <section id="summary">
+    <h2>{{ t("report.section.summary") }}</h2>
     <div class="cards">
       {% for label, value in summary.cards %}<div class="card"><div class="label">{{ label }}</div><div class="value">{{ value }}</div></div>{% endfor %}
     </div>
@@ -115,6 +116,11 @@
       <div class="panel rec {{ rec.severity }}">
         <div class="head"><span class="badge {{ rec.severity }}">{{ rec.icon }} {{ rec.severity_label }}</span><span class="msg">{{ rec.message }}</span></div>
         <div class="why"><b>{{ t("report.why") }}</b> {{ rec.reason }}</div>
+        {% if rec.similar %}
+        <details><summary>{{ t("report.similar", count=rec.similar|length) }}</summary>
+          <ul style="font-family:inherit;font-size:13px">{% for m in rec.similar %}<li>{{ m }}</li>{% endfor %}</ul>
+        </details>
+        {% endif %}
         {% if rec.files %}
         <details><summary>{{ t("report.related_files", count=rec.files|length + rec.more_files) }}</summary>
           <ul>{% for f in rec.files %}<li>{{ f }}</li>{% endfor %}</ul>
@@ -164,10 +170,13 @@
       <h3>{{ t("report.class_heatmaps") }}</h3>
       <div class="grid3">{% for name, svg in geometry.class_heatmaps %}<div class="chart"><div class="small-title">{{ name }}</div>{{ svg }}</div>{% endfor %}</div>
     {% endif %}
+    <h3>{{ t("report.width_height") }}</h3>
+    <div class="grid2"><div class="chart">{{ geometry.width_chart }}</div><div class="chart">{{ geometry.height_chart }}</div></div>
+    {{ render_table(geometry.size_stats) }}
     <h3>{{ t("report.area_hist") }}</h3><div class="chart">{{ geometry.area_chart }}</div>
     <h3>{{ t("report.aspect_hist") }}</h3><div class="chart">{{ geometry.aspect_chart }}</div>
     <h3>{{ t("report.sml") }}</h3>
-    {% if geometry.sml_chart %}<div class="chart">{{ geometry.sml_chart }}</div>{% endif %}
+    {% if geometry.sml_chart %}<p class="muted">{{ geometry.top_note }}</p><div class="chart">{{ geometry.sml_chart }}</div>{% endif %}
     {{ render_table(geometry.sml_table) }}
     <h3>{{ t("report.position") }}</h3>{{ render_table(geometry.position_table) }}
     <h3>{{ t("report.edges") }}</h3>{{ render_table(geometry.edges_table) }}
@@ -183,6 +192,7 @@
   <section id="leakage">
     <h2>{{ t("report.section.leakage") }}</h2>
     <p class="muted">{{ t("report.leakage_note") }}</p>
+    <h3>{{ t("report.leakage_pairs") }}</h3>
     {{ render_table(leakage.pairs) }}
     <h3>{{ t("report.leakage_groups") }}</h3>{{ render_table(leakage.groups, (3,)) }}
     {% if leakage.names %}<h3>{{ t("report.same_names") }}</h3>{{ render_table(leakage.names, (0,)) }}{% endif %}

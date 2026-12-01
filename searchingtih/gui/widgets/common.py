@@ -61,6 +61,8 @@ class ChartView(QWidget):
     def _replace(self, widget: QWidget) -> None:
         if self._widget is not None:
             self._layout.removeWidget(self._widget)
+            self._widget.hide()            # deleteLater alone may leave it visible during modal dialogs
+            self._widget.setParent(None)
             self._widget.deleteLater()
         self._widget = widget
         self._layout.addWidget(widget)

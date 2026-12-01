@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import webbrowser
 from pathlib import Path
 
@@ -20,7 +21,8 @@ from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
-from searchingtih.report.render import write_report
+from searchingtih.gui.logs import LOG_FILE
+from searchingtih.report.render import check_output_path, write_report
 
 #: Sidebar entries (page key → i18n key), in the reference order.
 NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
@@ -79,6 +81,7 @@ class MainWindow(QMainWindow):
         self.dashboard.start_requested.connect(self.start_analysis)
         self.datasets_page = DatasetsPage(self.state, self.t)
         self.datasets_page.add_requested.connect(self.load_dataset)
+        self.datasets_page.remove_requested.connect(self.remove_dataset)
         self.datasets_page.analyze_requested.connect(self.start_analysis)
         self.reports_page = ReportsPage(self.state, self.t)
         self.reports_page.report_requested.connect(self.create_report)
@@ -136,6 +139,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(heading)
         self.dataset_list = QListWidget()
         self.dataset_list.setStyleSheet("QListWidget { border: none; background: transparent; }")
+        self.dataset_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.dataset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.dataset_list.currentRowChanged.connect(self.state.select)
         layout.addWidget(self.dataset_list, 1)
         return side
@@ -147,6 +152,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(18, 8, 18, 8)
         self.status_text = QLabel(self.t("gui.status.ready"))
         self.status_text.setMinimumWidth(320)
+        self.status_text.setMaximumWidth(620)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
@@ -189,7 +195,7 @@ class MainWindow(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, self.t("gui.top.load"))
         if folder:
             self.state.add_dataset(Path(folder))
-            self.status_text.setText(self.t("gui.status.loaded", name=Path(folder).name))
+            self._status(self.t("gui.status.loaded", name=Path(folder).name))
 
     def start_analysis(self) -> None:
         entry = self.state.current_entry()
@@ -197,6 +203,7 @@ class MainWindow(QMainWindow):
             show_error(self, self.t, ("gui.error.no_dataset", {}))
             return
         if self.runner.busy:
+            self._status(self.t("gui.status.already_running"))
             return
         entry.status, entry.error = "running", ""
         self.state.notify_entry_changed()
@@ -209,9 +216,9 @@ class MainWindow(QMainWindow):
         text = self.t(f"stage.{stage}")
         if detail:
             text += f" — {self.t(f'algo.{detail}.name')}"
-        self.status_text.setText(text + "…")
+        self._status(self.t("gui.status.stage_running", stage=text))
         self.progress.setValue(int(fraction * 100))
-        self.percent.setText(f"%{int(fraction * 100)}" if self.state.language == "tr" else f"{int(fraction * 100)}%")
+        self.percent.setText(self.t("gui.status.percent", value=int(fraction * 100)))
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
@@ -219,7 +226,7 @@ class MainWindow(QMainWindow):
         self.progress.setValue(100)
         self.percent.setText("")
         errors = sum(1 for r in result.recommendations if r.severity.value == "error")
-        self.status_text.setText(self.t("gui.status.finished", count=len(result.recommendations), errors=errors))
+        self._status(self.t("gui.status.finished", count=len(result.recommendations), errors=errors))
         self._set_running(False)
         self.state.notify_entry_changed()
 
@@ -229,7 +236,7 @@ class MainWindow(QMainWindow):
         entry.error = self.t(key, **params)
         self.progress.setValue(0)
         self.percent.setText("")
-        self.status_text.setText(entry.error)
+        self._status(entry.error)
         self._set_running(False)
         self.state.notify_entry_changed()
         if key != "error.cancelled":
@@ -244,12 +251,20 @@ class MainWindow(QMainWindow):
         if path is None:
             return
         try:
+            check_output_path(path, [d.path for d in self.state.datasets])
             write_report(entry.result, path, language or self.state.language)
+        except SearchingtihError as exc:
+            show_error(self, self.t, exc)
+            return
         except OSError:
             show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
             return
+        except Exception as exc:  # noqa: BLE001 - never a traceback for the user
+            logging.getLogger(__name__).exception("Report writing failed")
+            show_error(self, self.t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
+            return
         self.reports_page.add_history(path)
-        self.status_text.setText(self.t("gui.status.report_written", path=str(path)))
+        self._status(self.t("gui.status.report_written", path=str(path)))
         webbrowser.open(path.resolve().as_uri())
 
     def open_settings(self) -> None:
@@ -259,7 +274,20 @@ class MainWindow(QMainWindow):
             self.state.set_config(dialog.result_config)
             self.state.set_language(dialog.result_language)
 
+    def remove_dataset(self) -> None:
+        """Remove the selected dataset unless it is being analyzed."""
+        entry = self.state.current_entry()
+        if entry is not None and self.runner.busy and entry is getattr(self, "_running_entry", None):
+            self._status(self.t("gui.status.cannot_remove_running"))
+            return
+        self.state.remove_current()
+
+    def _status(self, text: str) -> None:
+        """Status bar message, elided to fit; the full text is in the tooltip."""
+        metrics = self.status_text.fontMetrics()
+        self.status_text.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, self.status_text.maximumWidth()))
+        self.status_text.setToolTip(text)
+
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if self.runner.busy:
-            self.runner.cancel()
+        self.runner.shutdown()   # cancel and wait: destroying a running QThread aborts the process
         super().closeEvent(event)

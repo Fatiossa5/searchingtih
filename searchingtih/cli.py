@@ -65,11 +65,13 @@ def _config_from_args(args: argparse.Namespace) -> AnalysisConfig:
     config = load_config(args.config) if args.config else AnalysisConfig()
     if args.algorithms is not None:
         ids = () if args.algorithms.strip().lower() == "none" else tuple(a.strip() for a in args.algorithms.split(",") if a.strip())
+        if not ids and args.algorithms.strip().lower() != "none":
+            raise SearchingtihError("invalid_option", name="--algorithms", value=repr(args.algorithms))
         config = config.replace(algorithms=dataclasses.replace(config.algorithms, enabled=ids))
     geometry = config.geometry
     if args.image_size:
         geometry = dataclasses.replace(geometry, image_width=args.image_size[0], image_height=args.image_size[1])
-    if args.imgsz:
+    if args.imgsz is not None:
         geometry = dataclasses.replace(geometry, train_imgsz=args.imgsz)
     advisor = config.advisor
     if args.gpu_vram is not None:
@@ -91,12 +93,21 @@ def _progress_printer(t: Translator):
     return show
 
 
-def _check_output_path(out: Path, args: argparse.Namespace) -> None:
-    """Refuse report paths inside the dataset or equal to the settings file (never damage inputs)."""
-    dataset = Path(args.path).resolve()
-    protected = [Path(p).resolve() for p in (args.config, args.save_config) if p]
-    if out == dataset or dataset in out.parents or out in protected:
-        raise SearchingtihError("unsafe_output_path", path=str(out))
+def _check_output_paths(out: Path, args: argparse.Namespace) -> None:
+    """Before analysing: outputs must not land inside the dataset, overwrite the settings file,
+    or point to a folder that does not exist (failing only after a long analysis is frustrating)."""
+    from searchingtih.report.render import check_output_path
+
+    dataset = Path(args.path)
+    check_output_path(out, [dataset], [Path(args.config)] if args.config else [])
+    targets = [out]
+    if args.save_config:
+        save = Path(args.save_config)
+        check_output_path(save, [dataset])
+        targets.append(save.resolve())
+    for target in targets:
+        if not target.parent.is_dir() or target.is_dir():
+            raise SearchingtihError("output_not_writable", path=str(target))
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -106,7 +117,7 @@ def _analyze(args: argparse.Namespace) -> int:
     t = Translator(args.lang)
     config = _config_from_args(args)
     out = (Path(args.out) if args.out else Path.cwd() / f"{Path(args.path).resolve().name}_report.html").resolve()
-    _check_output_path(out, args)
+    _check_output_paths(out, args)
     result = run_analysis(args.path, config, progress=None if args.quiet else _progress_printer(t))
     write_report(result, out, args.lang)
     if args.save_config:   # only after a successful analysis
@@ -143,6 +154,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SearchingtihError as exc:
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
         print(t.t("cli.error", message=t.t(exc.message_key, **exc.params)), file=sys.stderr)
+        return 1
+    except OSError as exc:   # unwritable output etc.: a message, never a traceback
+        t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
+        message = t.t("error.output_not_writable", path=str(exc.filename or ""))
+        print(t.t("cli.error", message=f"{message} ({exc.strerror or type(exc).__name__})"), file=sys.stderr)
         return 1
 
 

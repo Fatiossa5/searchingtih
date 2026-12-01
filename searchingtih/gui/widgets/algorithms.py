@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
                                QVBoxLayout, QWidget)
 
 from searchingtih.core.algorithms import Algorithm, ParamSpec, is_available
+from searchingtih.core.errors import SearchingtihError
 
 Translate = Callable[..., str]
 
@@ -33,13 +34,14 @@ class AlgorithmCard(QFrame):
         self.check.setChecked(checked and available)
         self.check.setEnabled(available)
         self.check.toggled.connect(self._on_toggle)
-        subtitle = QLabel(t(f"algo.{algorithm.id}.finding") if available
-                          else t("gui.algo.not_installed", package=algorithm.pip_name or algorithm.requires))
-        subtitle.setObjectName("muted")
-        subtitle.setWordWrap(True)
+        # The one-sentence "when it helps" description is shown on the card itself.
+        description = QLabel(t(f"algo.{algorithm.id}.desc") if available
+                             else t("gui.algo.not_installed", package=algorithm.pip_name or algorithm.requires))
+        description.setObjectName("muted")
+        description.setWordWrap(True)
         layout.addWidget(self.check)
-        layout.addWidget(subtitle)
-        self.setToolTip(t(f"algo.{algorithm.id}.desc"))
+        layout.addWidget(description)
+        self.setToolTip(t("gui.algo.finding_tip", finding=t(f"algo.{algorithm.id}.finding")))
         self._sync()
 
     def _on_toggle(self, checked: bool) -> None:
@@ -107,7 +109,11 @@ class ParamForm(QWidget):
         title.setObjectName("muted")
         self._layout.addRow(title)
         for spec in algorithm.params:
-            editor = _editor(spec, values.get(spec.name, spec.default))
+            try:   # values from a settings file may be invalid: fall back to the default
+                value = spec.coerce(values.get(spec.name, spec.default))
+            except SearchingtihError:
+                value = spec.default
+            editor = _editor(spec, value)
             signal = editor.currentTextChanged if isinstance(editor, QComboBox) else editor.valueChanged
             signal.connect(self._emit)
             self._editors[spec.name] = editor

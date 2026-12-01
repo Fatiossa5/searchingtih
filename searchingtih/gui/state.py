@@ -42,6 +42,7 @@ class AppState(QObject):
         self.current = -1
         self.config = config or AnalysisConfig()
         self.language = language
+        self.report_history: list[Path] = []
 
     def current_entry(self) -> DatasetEntry | None:
         """The selected dataset, if any."""

@@ -11,7 +11,6 @@ from typing import Any
 
 import yaml
 
-from searchingtih.core.advisor import rules_dataset, rules_quality  # noqa: F401  (rule registration)
 from searchingtih.core.advisor.model_advice import ModelAdvice, suggest_model
 from searchingtih.core.advisor.recommendation import CATEGORIES, AdvisorContext, Recommendation, registered_rules
 from searchingtih.core.errors import SearchingtihError

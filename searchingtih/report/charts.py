@@ -30,10 +30,15 @@ MAX_LABEL = 28
 
 
 def label(text: object) -> str:
-    """Chart-safe user text: shortened and with '$' escaped (never parsed as mathtext)."""
+    """Chart-safe user text: middle-elided and with '$' escaped (never parsed as mathtext).
+
+    Eliding in the middle keeps both the prefix and the distinguishing suffix of long names
+    such as ``very_long_class_name_number_17``.
+    """
     value = str(text)
     if len(value) > MAX_LABEL:
-        value = value[:MAX_LABEL - 1] + "…"
+        head = (MAX_LABEL - 1) // 2
+        value = value[:head] + "…" + value[-(MAX_LABEL - 1 - head):]
     return value.replace("$", r"\$")
 
 
@@ -97,8 +102,17 @@ def class_distribution(class_boxes: pd.DataFrame, names: Sequence[str], splits: 
     for i, split in enumerate(splits):
         # First split on top of each group so the bar order matches the legend order.
         ax.barh(y + ((len(splits) - 1) / 2 - i) * bar, table[split].to_numpy(), height=bar * 0.9,
-                color=theme.split_color(i), label=t(f"split.{split}"))
+                color=theme.split_color(split), label=t(f"split.{split}"))
     ax.set_yticks(y, table.index, fontsize=8.5, color=theme.ink)
+    # The summed 'other' row would dwarf the named classes: scale to them and print its total.
+    other_rows = [i for i, name in enumerate(table.index) if str(name).startswith(t("report.other"))]
+    named = table.drop(table.index[other_rows])[list(splits)] if other_rows else None
+    if other_rows and named is not None and len(named) and named.to_numpy().max() > 0:
+        limit = float(named.to_numpy().max()) * 1.15
+        ax.set_xlim(0, limit)
+        for i in other_rows:
+            ax.text(limit * 0.99, y[i], f"→ {int(table.iloc[i][list(splits)].sum()):,}".replace(",", " "),
+                    ha="right", va="center", fontsize=8, color=theme.ink_secondary)
     ax.set_xlabel(t("report.axis.objects"))
     ax.grid(axis="y", visible=False)
     if len(splits) > 1:
@@ -115,7 +129,7 @@ def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, the
     for k, (i, split) in enumerate(present):
         share = 100.0 * hist[split] / hist[split].sum()
         ax.bar(x + (k - (len(present) - 1) / 2) * width, share.to_numpy(), width=width * 0.92,
-               color=theme.split_color(i), label=t(f"split.{split}"))
+               color=theme.split_color(split), label=t(f"split.{split}"))
     ax.set_xlabel(t("report.axis.objects_per_image"))
     ax.set_ylabel(t("report.axis.images_pct"))
     if len(splits) > 1:
@@ -237,7 +251,7 @@ def embedding_scatter(points: pd.DataFrame, splits: Sequence[str], t: Translate,
     for i, split in enumerate(splits):
         sub = points[points["split"] == split]
         if len(sub):
-            ax.scatter(sub["x"], sub["y"], s=9, color=theme.split_color(i), alpha=0.75, linewidths=0,
+            ax.scatter(sub["x"], sub["y"], s=9, color=theme.split_color(split), alpha=0.75, linewidths=0,
                        label=t(f"split.{split}"))
     ax.set_xticks([]), ax.set_yticks([])
     ax.grid(False)
@@ -254,3 +268,56 @@ def anchors_scatter(anchors: pd.DataFrame, t: Translate, theme: ChartTheme = LIG
     ax.set_xlabel(t("report.axis.width_px"))
     ax.set_ylabel(t("report.axis.height_px"))
     return _finish(fig)
+
+
+#: Datasets get the categorical slots in fixed order; never cycled (more are not drawn).
+MAX_DATASETS = 8
+
+
+def dataset_class_share(share: pd.DataFrame, t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """Class shares (%) per dataset: grouped horizontal bars, one series per dataset (≤ 8)."""
+    keys = list(share.columns)[:MAX_DATASETS]
+    table = share[keys].copy()
+    table.index = [label(name) for name in table.index]
+    table["_total"] = table.sum(axis=1)
+    table = _top_rows(table, "_total", MAX_BARS, t("report.other")).iloc[::-1]
+    fig, ax = _figure(theme, 7.0, max(2.6, 0.28 * len(table) * max(1, len(keys)) ** 0.5 + 1.0))
+    y = np.arange(len(table))
+    bar = 0.8 / max(1, len(keys))
+    for i, key in enumerate(keys):
+        ax.barh(y + ((len(keys) - 1) / 2 - i) * bar, table[key].to_numpy(), height=bar * 0.9,
+                color=theme.categorical[i], label=label(key))
+    ax.set_yticks(y, table.index, fontsize=8.5, color=theme.ink)
+    ax.set_xlabel(t("report.axis.boxes_pct"))
+    ax.grid(axis="y", visible=False)
+    _legend(ax, theme)
+    return fig
+
+
+def divergence_matrix(divergence: pd.DataFrame, keys: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
+    """Pairwise Jensen-Shannon distance between dataset class distributions (0 = identical)."""
+    index = {k: i for i, k in enumerate(keys)}
+    values = np.zeros((len(keys), len(keys)))
+    for row in divergence.itertuples():
+        values[index[row.a], index[row.b]] = values[index[row.b], index[row.a]] = row.js_distance
+    size = max(3.2, 0.5 * len(keys) + 2.0)
+    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
+    ax = fig.add_subplot(1, 1, 1)
+    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    image = ax.imshow(values, cmap=cmap, vmin=0.0, vmax=max(0.3, float(values.max())))
+    labels = [label(k) for k in keys]
+    ax.set_xticks(range(len(keys)), labels, rotation=45, ha="right", fontsize=8, color=theme.ink)
+    ax.set_yticks(range(len(keys)), labels, fontsize=8, color=theme.ink)
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    for i in range(len(keys)):
+        for j in range(len(keys)):
+            if i != j:
+                ax.text(j, i, f"{values[i, j]:.2f}", ha="center", va="center", fontsize=8,
+                        color=theme.surface if values[i, j] > 0.15 else theme.ink)
+    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
+    bar.outline.set_edgecolor(theme.axis)
+    bar.set_label("JS", color=theme.ink_secondary, fontsize=8.5)
+    return fig

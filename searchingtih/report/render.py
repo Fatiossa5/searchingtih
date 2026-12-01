@@ -14,14 +14,15 @@ import pandas as pd
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 
+from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.issues import Issue
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.i18n import Translator
 from searchingtih.report import charts
 from searchingtih.report.theme import LIGHT
 
-matplotlib.rcParams["svg.fonttype"] = "none"   # keep text as text (smaller, selectable)
-matplotlib.rcParams["font.family"] = "sans-serif"
+#: SVG settings applied only while serializing report charts (GUI charts are unaffected).
+_SVG_RC = {"svg.fonttype": "none", "font.family": "sans-serif"}
 
 #: Long tables are cut to this many rows (the rest is summarized as "and N more").
 MAX_ROWS = 200
@@ -35,8 +36,9 @@ SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
 def _svg(fig) -> Markup:
     """Serialize a Figure as inline SVG (matplotlib escapes all text it writes)."""
     buffer = io.StringIO()
-    fig.savefig(buffer, format="svg", facecolor=fig.get_facecolor(),
-                metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
+    with matplotlib.rc_context(_SVG_RC):
+        fig.savefig(buffer, format="svg", facecolor=fig.get_facecolor(),
+                    metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
     svg = buffer.getvalue()
     return Markup(svg[svg.find("<svg"):])
 
@@ -224,8 +226,8 @@ class _Builder:
                                              "count": "report.col.objects", "mean": "report.col.mean",
                                              "p5": "report.col.p5", "median": "report.col.median",
                                              "p95": "report.col.p95", "max": "report.col.max"}),
-            "top_note": self.t("report.top_note", count=min(charts.MAX_BARS, len(g.train_size_buckets)),
-                               total=len(g.train_size_buckets)),
+            "top_note": self.t("report.top_note", count=charts.MAX_BARS, total=len(g.train_size_buckets))
+            if len(g.train_size_buckets) > charts.MAX_BARS else "",
             "area_chart": _svg(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
                                                     reference_lines=(opts.small_area_px, opts.medium_area_px))),
             "aspect_chart": _svg(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
@@ -238,7 +240,7 @@ class _Builder:
                 "name": "report.col.class", "n": "report.col.objects", "touching_pct": "report.col.touching_pct",
                 "exceeding": "report.col.exceeding"}),
             "position_table": self.table(names_col(g.position).assign(
-                half=lambda f: f["dominant_half"].map(lambda h: self.t(f"half.{h}") if isinstance(h, str) else "–")), {
+                half=lambda f: f["dominant_half"].map(lambda h: self.t(f"report.half.{h}") if isinstance(h, str) else "–")), {
                 "name": "report.col.class", "top_pct": "report.col.top_pct", "bottom_pct": "report.col.bottom_pct",
                 "left_pct": "report.col.left_pct", "right_pct": "report.col.right_pct",
                 "center_pct": "report.col.center_pct", "half": "report.col.dominant", "biased": "report.col.biased"}),
@@ -251,14 +253,16 @@ class _Builder:
                                       class_id=cid) for c, rl, val, cid in
                                zip(findings["code"].astype(str), findings["related_line"], findings["value"], findings["class_id"])]
         findings["severity_label"] = findings["severity"].astype(str).map(lambda s: self.t(f"severity.{s}"))
-        issues = pd.DataFrame([{"severity": self.t(f"severity.{i.severity.value}"), "file": i.file or "",
+        issues = pd.DataFrame([{"severity": self.t(f"severity.{i.severity.value}"),
+                                "split": self.t(f"split.{i.split}") if i.split else "", "file": i.file or "",
                                 "line": i.line or "", "message": self.issue_text(i)}
                                for i in sorted(self.r.issues, key=lambda i: -i.severity.rank)])
         return {
             "findings": self.table(findings, {"severity_label": "report.col.severity", "file": "report.col.file",
                                               "line": "report.col.line", "message": "report.col.message"}),
-            "issues": self.table(issues, {"severity": "report.col.severity", "file": "report.col.file",
-                                          "line": "report.col.line", "message": "report.col.message"}) if len(issues) else None,
+            "issues": self.table(issues, {"severity": "report.col.severity", "split": "report.col.split",
+                                          "file": "report.col.file", "line": "report.col.line",
+                                          "message": "report.col.message"}) if len(issues) else None,
         }
 
     def leakage(self) -> dict[str, Any] | None:
@@ -327,7 +331,9 @@ class _Builder:
             detail["chart"] = _svg(charts.anchors_scatter(res.tables["anchors"], self.t))
         elif "points" in res.tables:
             detail["chart"] = _svg(charts.embedding_scatter(res.tables["points"], self.splits, self.t))
-        detail["summary"] = [(self.t(f"report.algo_summary.{k}"), _fmt(v, 3)) for k, v in res.summary.items()]
+        detail["summary"] = [(self.t(f"report.algo_summary.{k}"),
+                              self.t("report.yes" if v else "report.no") if k == "ood_tested" else _fmt(v, 3))
+                             for k, v in res.summary.items()]
         return detail
 
 
@@ -353,7 +359,31 @@ def write_report(result: AnalysisResult, path: str | Path, language: str = "tr")
     path = Path(path)
     html = render_html(result, language)
     # Write to a temporary file next to the target, then replace: no half-written reports.
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(html, encoding="utf-8")
-    os.replace(temporary, path)
+    write_atomic(path, html)
     return path
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write UTF-8 text via a temporary file + replace; the temporary file never stays behind."""
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def check_output_path(out: Path, dataset_roots: list[Path], protected_files: list[Path] = ()) -> None:
+    """Refuse output paths inside a dataset folder or onto protected files (never damage inputs).
+
+    Raises:
+        SearchingtihError: ``unsafe_output_path``.
+    """
+    out = out.resolve()
+    for root in dataset_roots:
+        root = root.resolve()
+        if out == root or root in out.parents:
+            raise SearchingtihError("unsafe_output_path", path=str(out))
+    if out in [p.resolve() for p in protected_files]:
+        raise SearchingtihError("unsafe_output_path", path=str(out))

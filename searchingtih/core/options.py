@@ -8,7 +8,8 @@ values, so settings coming from the GUI or a config file can never silently prod
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from searchingtih.core.errors import SearchingtihError
@@ -318,3 +319,29 @@ class AdvisorOptions:
             _check_float(self, "gpu_vram_gb", 0.0, 1024.0, min_inclusive=False)
         if self.model_family is not None and self.model_family not in MODEL_FAMILIES:
             raise SearchingtihError("invalid_option", name="model_family", value=repr(self.model_family))
+
+
+@dataclass(frozen=True)
+class CompareOptions:
+    """Multi-dataset comparison settings.
+
+    Attributes:
+        aliases: Class name synonyms, e.g. ``{"pedestrian": "person"}`` (matched after normalization:
+            case, surrounding spaces and ``_``/``-``/space differences are ignored).
+        js_small: Jensen-Shannon distance from which two class distributions differ slightly…
+        js_medium: …moderately…
+        js_large: …strongly.
+    """
+
+    aliases: Mapping[str, str] = field(default_factory=dict)
+    js_small: float = 0.05
+    js_medium: float = 0.10
+    js_large: float = 0.20
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.aliases, Mapping) or not all(
+                isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip() for k, v in self.aliases.items()):
+            raise SearchingtihError("invalid_option", name="aliases", value=repr(self.aliases))
+        _check_float(self, "js_small", 0.0, 1.0, min_inclusive=False)
+        _check_float(self, "js_medium", float(self.js_small), 1.0)
+        _check_float(self, "js_large", float(self.js_medium), 1.0)

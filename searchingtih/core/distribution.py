@@ -27,17 +27,15 @@ Definitions:
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 from scipy import sparse
-from scipy.spatial.distance import jensenshannon
-from scipy.stats import chi2_contingency
 
 from searchingtih.core.models import TOTAL, TRAIN, Dataset, empty_frame
 from searchingtih.core.options import DistributionOptions
+from searchingtih.core.stats import homogeneity, shift_level
 from searchingtih.core.validation import ValidationResult
 
 __all__ = ["CONSISTENCY_SCHEMA", "TOTAL", "DistributionResult", "ImbalanceStat", "SplitTest", "analyze_distribution"]
@@ -165,30 +163,15 @@ def _consistency(class_boxes: pd.DataFrame, eval_splits: list[str], options: Dis
     return pd.concat(frames, ignore_index=True)[list(CONSISTENCY_SCHEMA)].astype(CONSISTENCY_SCHEMA)
 
 
-def _shift_level(js: float, options: DistributionOptions) -> str:
-    """Band of a Jensen-Shannon distance."""
-    if js >= options.js_large:
-        return "large"
-    if js >= options.js_medium:
-        return "medium"
-    return "small" if js >= options.js_small else "none"
-
-
 def _split_test(train: pd.Series, other: pd.Series, split: str, options: DistributionOptions) -> SplitTest | None:
     """Chi-square homogeneity test, JS distance and Cramér's V; ``None`` if undefined."""
-    keep = (train + other) > 0
-    table = np.vstack([train[keep].to_numpy(), other[keep].to_numpy()])
-    if table.shape[1] < 2 or table[0].sum() == 0 or table[1].sum() == 0:
+    result = homogeneity(train.to_numpy(), other.to_numpy())
+    if result is None:
         return None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        chi2, p_value, dof, expected = chi2_contingency(table, correction=False)
-    cramers_v = float(np.sqrt(chi2 / table.sum()))  # min(rows, cols) - 1 == 1 for a 2-row table
-    js = float(jensenshannon(table[0] / table[0].sum(), table[1] / table[1].sum(), base=2))
-    significant = bool(p_value < options.shift_alpha and js >= options.js_small)
-    return SplitTest(split, float(chi2), float(p_value), int(dof), cramers_v, js,
-                     low_expected_frac=float((expected < 5).mean()), significant=significant,
-                     level=_shift_level(js, options) if significant else "none")
+    significant = bool(result.p_value < options.shift_alpha and result.js_distance >= options.js_small)
+    level = shift_level(result.js_distance, options.js_small, options.js_medium, options.js_large) if significant else "none"
+    return SplitTest(split, result.chi2, result.p_value, result.dof, result.cramers_v, result.js_distance,
+                     low_expected_frac=result.low_expected_frac, significant=significant, level=level)
 
 
 def _boxes_per_image(dataset: Dataset, valid_boxes: pd.DataFrame, splits: list[str]) -> tuple[pd.DataFrame, pd.DataFrame]:

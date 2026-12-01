@@ -33,7 +33,10 @@ class DashboardPage(QWidget):
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
         self.state, self.t = state, t
-        self._focused = state.config.algorithms.enabled[0] if state.config.algorithms.enabled else "kmeans"
+        self._running = False
+        known = {a.id for a in list_algorithms()}
+        enabled = [a for a in state.config.algorithms.enabled if a in known]
+        self._focused = enabled[0] if enabled else "kmeans"
         root = QGridLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setHorizontalSpacing(14)
@@ -169,6 +172,9 @@ class DashboardPage(QWidget):
     def _on_global(self, *_: object) -> None:
         width, height = self.width_edit.value(), self.height_edit.value()
         known = width > 0 and height > 0
+        hint = self.t("gui.dashboard.width_height_both") if (width > 0) != (height > 0) else ""
+        self.width_edit.setToolTip(hint)
+        self.height_edit.setToolTip(hint)
         geometry = dataclasses.replace(self.state.config.geometry, image_width=width if known else None,
                                        image_height=height if known else None, train_imgsz=self.imgsz_edit.value())
         advisor = dataclasses.replace(self.state.config.advisor, gpu_vram_gb=self.vram_edit.value() or None,
@@ -176,13 +182,14 @@ class DashboardPage(QWidget):
         self.state.set_config(self.state.config.replace(geometry=geometry, advisor=advisor))
 
     def set_running(self, running: bool) -> None:
+        self._running = running
         self.start_button.setEnabled(not running and self.state.current_entry() is not None)
 
     # ------------------------------------------------------------------ view
     def refresh(self) -> None:
         entry = self.state.current_entry()
         result = entry.result if entry else None
-        self.start_button.setEnabled(entry is not None)
+        self.start_button.setEnabled(entry is not None and not self._running)
         if result is None:
             self.card_images.set(self.t("gui.card.images"), "–")
             self.card_classes.set(self.t("gui.card.classes"), "–")
@@ -192,9 +199,9 @@ class DashboardPage(QWidget):
             self.duration_chart.set_placeholder("")
             self.results_table.fill([], [])
             return
-        self.card_images.set(self.t("gui.card.images"), f"{result.dataset.num_label_files:,}".replace(",", "."))
+        self.card_images.set(self.t("gui.card.images"), f"{result.dataset.num_label_files:,}".replace(",", " "))
         self.card_classes.set(self.t("gui.card.classes"), str(result.dataset.num_classes))
-        self.card_bad.set(self.t("gui.card.bad_lines"), f"{result.validation.n_bad_lines:,}".replace(",", "."))
+        self.card_bad.set(self.t("gui.card.bad_lines"), f"{result.validation.n_bad_lines:,}".replace(",", " "))
         splits = list(result.dataset.splits)
         self.class_chart.set_figure(charts.class_distribution(result.distribution.class_boxes,
                                                               result.dataset.class_names, splits, self.t, DARK))

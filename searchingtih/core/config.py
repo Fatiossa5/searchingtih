@@ -45,6 +45,17 @@ class AlgorithmSelection:
         if not isinstance(self.seed, int) or isinstance(self.seed, bool) or self.seed < 0:
             raise SearchingtihError("invalid_option", name="seed", value=repr(self.seed))
         object.__setattr__(self, "enabled", tuple(self.enabled))
+        # Validate ids and parameters now (not only at run time): a bad settings file must not
+        # leave the UI in a half-built state later.
+        from searchingtih.core.algorithms import get_algorithm   # local import: registry loads sklearn
+        if not isinstance(self.params, Mapping):
+            raise SearchingtihError("invalid_option", name="params", value=repr(self.params))
+        for algorithm_id in self.enabled:
+            get_algorithm(algorithm_id)
+        for algorithm_id, values in self.params.items():
+            if not isinstance(values, Mapping):
+                raise SearchingtihError("invalid_option", name=str(algorithm_id), value=repr(values))
+            get_algorithm(algorithm_id).resolve_params(values)
 
 
 #: Section name → options class (order = display order in settings).

@@ -32,8 +32,9 @@ class ChartTheme:
     accent: str
     sequential: tuple[str, ...]
 
-    def split_color(self, index: int) -> str:
-        """Color of the n-th split (train, valid, test → first three categorical slots)."""
+    def split_color(self, split: str | int) -> str:
+        """Fixed color per split (train, valid, test → first three slots), whatever splits exist."""
+        index = split if isinstance(split, int) else ("train", "valid", "test").index(split)
         return self.categorical[index]
 
 

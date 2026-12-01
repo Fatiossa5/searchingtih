@@ -31,6 +31,7 @@ class DatasetsPage(QWidget):
     """Loaded datasets and the structure of the selected one."""
 
     add_requested = Signal()
+    remove_requested = Signal()
     analyze_requested = Signal()
 
     def __init__(self, state: AppState, t: Translate) -> None:
@@ -40,7 +41,7 @@ class DatasetsPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 16)
         frame, inner, _ = panel(t("gui.datasets.title"))
         buttons = QHBoxLayout()
-        for key, slot in (("gui.datasets.add", self.add_requested.emit), ("gui.datasets.remove", state.remove_current),
+        for key, slot in (("gui.datasets.add", self.add_requested.emit), ("gui.datasets.remove", self.remove_requested.emit),
                           ("gui.datasets.analyze", self.analyze_requested.emit)):
             button = QPushButton(t(key))
             button.clicked.connect(slot)
@@ -72,8 +73,10 @@ class DatasetsPage(QWidget):
             text += f"<br><span style='color:#ec6263'>{html.escape(entry.error)}</span>"
         result = entry.result
         if result is not None:
-            text += "<br>" + html.escape(self.t("gui.datasets.classes", count=result.dataset.num_classes,
-                                                source=result.dataset.classes.source))
+            source = result.dataset.classes.source
+            if source == "inferred":
+                source = self.t("gui.datasets.source_inferred")
+            text += "<br>" + html.escape(self.t("gui.datasets.classes", count=result.dataset.num_classes, source=source))
             summary = result.distribution.split_summary
             self.splits.fill([self.t("report.col.split"), self.t("report.col.images"), self.t("report.col.background"),
                               self.t("report.col.objects")],
@@ -122,7 +125,7 @@ class ValidationPage(QWidget):
         if result is not None:
             for code, count in result.validation.counts_by_code().items():
                 if (result.validation.findings["code"] == code).any():
-                    self.filter.addItem(f"{self.t(f'issue.{code}', related_line='…', value=0.0, class_id='…')[:60]} ({count})", code)
+                    self.filter.addItem(f"{self.t(f'finding.{code}')} ({count})", code)
         self.filter.blockSignals(False)
         self._fill_findings()
         if result is None:
@@ -222,7 +225,7 @@ class ResultsPage(QWidget):
                 f"<span style='color:#9aa3ad'>{html.escape(self.t('report.why'))} "
                 f"{html.escape(self.t(rec.reason_key, **rec.params))}</span>"
                 + (f"<ul>{files}</ul>" if files else "")
-                + (f"<i style='color:#8b939c'>{html.escape(self.t('report.more_rows', count=more))}</i>" if more > 0 else "")
+                + (f"<i style='color:#8b939c'>{html.escape(self.t('report.more_files', count=more))}</i>" if more > 0 else "")
                 + "</div>")
         return "".join(parts) or f"<p>{html.escape(self.t('report.no_recommendations'))}</p>"
 
@@ -231,9 +234,12 @@ class ResultsPage(QWidget):
         if advice is None:
             return html.escape(self.t("report.none"))
         batch = str(advice.batch) if advice.batch else f"{advice.batch_range[0]}–{advice.batch_range[1]} (batch=-1)"
-        rows = [(self.t("report.model.model"), advice.model), ("imgsz", str(advice.imgsz)),
-                ("batch", batch), ("epochs", f"{advice.epochs[0]}–{advice.epochs[1]}"),
-                ("patience", str(advice.patience))] + [(k, str(v)) for k, v in advice.settings.items()]
+        rows = [(self.t("report.model.model"), advice.model), (self.t("report.model.imgsz"), str(advice.imgsz))]
+        if advice.imgsz_alternatives:
+            rows.append((self.t("report.model.imgsz_alt"), ", ".join(map(str, advice.imgsz_alternatives))))
+        rows += [(self.t("report.model.batch"), batch),
+                 (self.t("report.model.epochs"), f"{advice.epochs[0]}–{advice.epochs[1]}"),
+                 (self.t("report.model.patience"), str(advice.patience))] + [(k, str(v)) for k, v in advice.settings.items()]
         table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#9aa3ad'>{html.escape(k)}</td>"
                         f"<td><code>{html.escape(v)}</code></td></tr>" for k, v in rows)
         reasons = "".join(f"<li>{html.escape(self.t(f'model.reason.{r.code}', **r.params))}</li>" for r in advice.reasons)
@@ -275,7 +281,11 @@ class ReportsPage(QWidget):
         inner.addWidget(self.history, 1)
         layout.addWidget(frame)
 
+        for path in state.report_history:
+            self.history.addItem(QListWidgetItem(str(path)))
+
     def add_history(self, path: Path) -> None:
+        self.state.report_history.insert(0, path)
         self.history.insertItem(0, QListWidgetItem(str(path)))
 
 
@@ -288,4 +298,6 @@ def choose_report_path(parent: QWidget, t: Translate, default_name: str) -> Path
 def show_error(parent: QWidget, t: Translate, exc: SearchingtihError | tuple[str, dict]) -> None:
     """User-facing error dialog (translated; never a traceback)."""
     key, params = (exc.message_key, exc.params) if isinstance(exc, SearchingtihError) else exc
-    QMessageBox.warning(parent, t("gui.error.title"), t(key, **params))
+    box = QMessageBox(QMessageBox.Icon.Warning, t("gui.error.title"), t(key, **params), parent=parent)
+    box.addButton(t("gui.common.ok"), QMessageBox.ButtonRole.AcceptRole)
+    box.exec()

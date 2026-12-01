@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import sys
 from importlib import resources
 
@@ -12,6 +11,7 @@ matplotlib.use("QtAgg")   # before any figure is created
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from searchingtih.gui.logs import setup_logging  # noqa: E402
 from searchingtih.gui.main_window import MainWindow  # noqa: E402
 
 
@@ -22,7 +22,7 @@ def stylesheet() -> str:
 
 def run_gui(argv: list[str] | None = None) -> int:
     """Start the desktop application; returns the Qt exit code."""
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    setup_logging()
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Searchingtih")
     app.setStyleSheet(stylesheet())

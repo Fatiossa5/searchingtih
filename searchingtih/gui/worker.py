@@ -12,6 +12,7 @@ from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult, run_analysis
 from searchingtih.core.progress import STAGES, CancelToken, ProgressEvent
+from searchingtih.gui.logs import LOG_FILE
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ class _Job(QObject):
             self.failed.emit(exc.message_key, dict(exc.params))
         except Exception as exc:  # noqa: BLE001 - never crash the UI; details go to the log
             logger.error("Unexpected analysis error:\n%s", traceback.format_exc())
-            self.failed.emit("gui.error.unexpected", {"reason": type(exc).__name__})
+            self.failed.emit("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)})
         else:
             self.finished.emit(result)
 
@@ -84,6 +85,14 @@ class AnalysisRunner(QObject):
     def cancel(self) -> None:
         if self._token is not None:
             self._token.cancel()
+
+    def shutdown(self, timeout_ms: int = 15_000) -> None:
+        """Cancel and wait for the worker thread (call before the window/app is destroyed)."""
+        if self._thread is None:
+            return
+        self.cancel()
+        self._thread.quit()
+        self._thread.wait(timeout_ms)
 
     def _cleanup(self) -> None:
         if self._thread is not None:

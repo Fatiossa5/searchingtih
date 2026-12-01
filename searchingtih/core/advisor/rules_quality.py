@@ -20,6 +20,14 @@ def _finding_files(findings: pd.DataFrame, code: str, exclude_ids=()) -> list[st
     return subset["file"].astype(str).value_counts().index.tolist()
 
 
+@rule("no_label_files")
+def no_label_files(ctx: AdvisorContext) -> list[Recommendation]:
+    """A dataset with folders but no label files cannot be trained or analysed meaningfully."""
+    if ctx.result.dataset.num_label_files:
+        return []
+    return [Recommendation("no_label_files", "data_quality", Severity.ERROR, {})]
+
+
 @rule("dropped_images")
 def dropped_images(ctx: AdvisorContext) -> list[Recommendation]:
     """Images Ultralytics would skip because of a corrupt label line."""

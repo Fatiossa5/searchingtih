@@ -342,7 +342,7 @@ class TestKMeans:
         assert table["share_pct"].sum() == pytest.approx(100.0)
         assert 0.0 <= result.summary["mean_iou"] <= 1.0
         assert result.summary["mean_iou"] > 0.8
-        assert result.summary["recall_iou_0.5"] == pytest.approx(1.0)
+        assert result.summary["recall_iou"] == pytest.approx(1.0)
         assert result.n_findings == 3 and result.n_used == 90 and result.sampled_from is None
 
     def test_not_enough_distinct_sizes(self, make_dataset: Callable[..., Path]) -> None:
@@ -608,7 +608,11 @@ class TestGMM:
         assert table.loc[1, "modes"] == 1
         assert table.loc[0, "n"] == 120 and table.loc[1, "n"] == 80
         assert result.n_findings == 1 and result.n_used == 200
-        assert table.loc[0, "sizes_px"].count(";") == 1
+        modes = result.tables["modes"]
+        assert list(modes.columns) == ["class_id", "mode", "width_px", "height_px", "weight_pct"]
+        small, large = modes[modes["class_id"] == 0].sort_values("mode")[["width_px", "weight_pct"]].to_numpy()
+        assert small[0] < large[0]  # modes are ordered smallest first
+        assert small[1] + large[1] == pytest.approx(100.0, abs=0.5)
 
     def test_no_class_large_enough(self, make_dataset: Callable[..., Path]) -> None:
         """All classes under min_boxes -> not_enough_data(needed=min_boxes, available=largest class)."""

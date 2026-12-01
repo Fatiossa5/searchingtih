@@ -31,11 +31,17 @@ from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
 from searchingtih.core.issues import Issue, Severity
-from searchingtih.core.models import SPLIT_ORDER, Dataset
+from searchingtih.core.models import COORD_COLUMNS, SPLIT_ORDER, Dataset, empty_frame, percent
 from searchingtih.core.options import LeakageOptions
 
 LEVELS: tuple[str, ...] = ("exact", "coarse")
-_COORDS = ["x_center", "y_center", "width", "height"]
+_COORDS = list(COORD_COLUMNS)
+#: Schemas of the result tables (``*_pct`` are 0–100 percentages).
+PAIR_SCHEMA: dict[str, object] = {"level": "string", "a": "string", "b": "string", "files": "int64",
+                                  "high_confidence": "int64", "b_pct": "float64"}
+WITHIN_SCHEMA: dict[str, object] = {"level": "string", "split": "string", "duplicates": "int64",
+                                    "duplicates_pct": "float64"}
+NAME_SCHEMA: dict[str, object] = {"key": "string", "splits": "string"}
 _COORD_CLIP = 1_000.0
 
 
@@ -167,8 +173,8 @@ def _pair_table(groups: pd.DataFrame, nonempty: pd.Series, splits: list[str]) ->
                 total = int(nonempty.get(b, 0))
                 rows.append({"level": level, "a": a, "b": b, "files": len(hit),
                              "high_confidence": int(hit["high_confidence"].sum()),
-                             "pct_of_b": 100.0 * len(hit) / total if total else 0.0})
-    return pd.DataFrame(rows, columns=["level", "a", "b", "files", "high_confidence", "pct_of_b"])
+                             "b_pct": percent(len(hit), total)})
+    return pd.DataFrame(rows, columns=list(PAIR_SCHEMA)).astype(PAIR_SCHEMA) if rows else empty_frame(PAIR_SCHEMA)
 
 
 def _within_table(groups: pd.DataFrame, nonempty: pd.Series, splits: list[str]) -> pd.DataFrame:
@@ -182,8 +188,8 @@ def _within_table(groups: pd.DataFrame, nonempty: pd.Series, splits: list[str]) 
             extra = int((per_signature[per_signature > 1] - 1).sum())
             total = int(nonempty.get(split, 0))
             rows.append({"level": level, "split": split, "duplicates": extra,
-                         "pct": 100.0 * extra / total if total else 0.0})
-    return pd.DataFrame(rows, columns=["level", "split", "duplicates", "pct"])
+                         "duplicates_pct": percent(extra, total)})
+    return pd.DataFrame(rows, columns=list(WITHIN_SCHEMA)).astype(WITHIN_SCHEMA) if rows else empty_frame(WITHIN_SCHEMA)
 
 
 def _name_matches(dataset: Dataset) -> pd.DataFrame:
@@ -191,7 +197,7 @@ def _name_matches(dataset: Dataset) -> pd.DataFrame:
     files = dataset.files[["key", "split"]].astype({"split": str})
     splits_per_key = files.groupby("key")["split"].agg(lambda s: sorted(set(s), key=SPLIT_ORDER.index))
     multi = splits_per_key[splits_per_key.map(len) > 1]
-    return pd.DataFrame({"key": multi.index.astype(str), "splits": [", ".join(v) for v in multi]})
+    return pd.DataFrame({"key": multi.index.astype(str), "splits": [", ".join(v) for v in multi]}).astype(NAME_SCHEMA)
 
 
 def _issues(pairs: pd.DataFrame, within: pd.DataFrame, names: pd.DataFrame, coarse_decimals: int) -> list[Issue]:
@@ -203,10 +209,10 @@ def _issues(pairs: pd.DataFrame, within: pd.DataFrame, names: pd.DataFrame, coar
         severity = Severity.ERROR if row.level == "exact" and row.high_confidence > 0 else Severity.WARNING
         issues.append(Issue(code, severity, split=row.b,
                             params={"a": row.a, "b": row.b, "count": row.files, "high": row.high_confidence,
-                                    "percent": round(row.pct_of_b, 1), "decimals": coarse_decimals}))
+                                    "percent": row.b_pct, "decimals": coarse_decimals}))
     for row in within[(within["duplicates"] > 0) & (within["level"] == "exact")].itertuples():
         issues.append(Issue("duplicate_label_files", Severity.WARNING, split=row.split,
-                            params={"count": row.duplicates, "percent": round(row.pct, 1)}))
+                            params={"count": row.duplicates, "percent": row.duplicates_pct}))
     if not names.empty:
         issues.append(Issue("same_name_across_splits", Severity.WARNING, params={"count": len(names)}))
     return issues
@@ -236,7 +242,7 @@ def analyze_leakage(dataset: Dataset, options: LeakageOptions | None = None) -> 
     pairs = _pair_table(groups, nonempty, splits)
     within = _within_table(groups, nonempty, splits)
     groups = pd.concat([exact, _new_coarse_groups(coarse, exact)], ignore_index=True)
-    names = _name_matches(dataset) if options.check_names else pd.DataFrame(columns=["key", "splits"])
+    names = _name_matches(dataset) if options.check_names else empty_frame(NAME_SCHEMA)
     columns = ["level", "group_id", "cross_split", "split", "file_id", "file", "n_boxes", "high_confidence"]
     return LeakageResult(groups=groups.reindex(columns=columns), pairs=pairs, within_split=within,
                          name_matches=names, issues=_issues(pairs, within, names, options.coarse_decimals))

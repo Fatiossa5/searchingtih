@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from searchingtih.core.distribution import TOTAL
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.geometry import HALVES, SIZE_BUCKETS, GeometryResult, Histogram, analyze_geometry
 from searchingtih.core.loader import load_dataset
@@ -141,11 +140,11 @@ def test_only_valid_boxes_are_used(make_dataset):
     assert int(validation.valid_mask.sum()) == 2
     assert int(res.heatmap.sum()) == 2
     assert set(res.class_heatmaps) == {0, 1}
-    assert res.size_buckets.loc[TOTAL, "n"] == 2
-    assert res.position.loc[TOTAL, "n"] == 2
-    assert res.edges.loc[TOTAL, "n"] == 2
-    assert res.size_stats.loc[(TOTAL, "width"), "count"] == 2
-    assert list(res.size_buckets.index) == [0, 1, TOTAL]
+    assert res.overall["size_buckets"]["n"] == 2
+    assert res.overall["position"]["n"] == 2
+    assert res.overall["edges"]["n"] == 2
+    assert res.overall_size_stats.loc["width", "count"] == 2
+    assert list(res.size_buckets.index) == [0, 1]
 
 
 def test_dataset_not_modified(make_dataset):
@@ -251,17 +250,17 @@ def test_size_bucket_percentages_and_all_row(make_dataset):
     _, _, res = _run(make_dataset, {"train": {"a": c0 + c1 + INVALID}},
                      _opts(image_width=64, image_height=64, medium_area_px=4096))
     sb = res.size_buckets
-    assert list(sb.index) == [0, 1, TOTAL]
+    assert list(sb.index) == [0, 1]
     assert sb.loc[0, ["n", "small", "medium", "large"]].tolist() == [4, 1, 2, 1]
     assert sb.loc[0, "small_pct"] == pytest.approx(25.0)
     assert sb.loc[0, "medium_pct"] == pytest.approx(50.0)
     assert sb.loc[0, "large_pct"] == pytest.approx(25.0)
     assert sb.loc[1, ["n", "small", "medium", "large"]].tolist() == [1, 1, 0, 0]
     assert sb.loc[1, "small_pct"] == pytest.approx(100.0)
-    assert sb.loc[TOTAL, ["n", "small", "medium", "large"]].tolist() == [5, 2, 2, 1]
-    assert sb.loc[TOTAL, "small_pct"] == pytest.approx(40.0)
-    for key in (0, 1, TOTAL):
-        assert sum(sb.loc[key, f"{b}_pct"] for b in SIZE_BUCKETS) == pytest.approx(100.0)
+    assert res.overall["size_buckets"][["n", "small", "medium", "large"]].tolist() == [5, 2, 2, 1]
+    assert res.overall["size_buckets"]["small_pct"] == pytest.approx(40.0)
+    for row in (sb.loc[0], sb.loc[1], res.overall["size_buckets"]):
+        assert sum(row[f"{b}_pct"] for b in SIZE_BUCKETS) == pytest.approx(100.0)
 
 
 # --------------------------------------------------------------------------- size stats
@@ -293,17 +292,17 @@ def test_size_stats_quantiles(make_dataset):
     assert row["p95"] == pytest.approx(0.29)
     assert row["mean"] == pytest.approx(0.2)
     assert row["min"] == pytest.approx(0.1) and row["max"] == pytest.approx(0.3)
-    assert res.size_stats.loc[(TOTAL, "width"), "count"] == 3
+    assert res.overall_size_stats.loc["width", "count"] == 3
     assert res.size_stats.loc[(0, "height"), "median"] == pytest.approx(0.1)
 
 
 def test_size_stats_all_row_spans_classes(make_dataset):
-    """'all' rows describe every valid box across classes."""
+    """Overall statistics describe every valid box across classes."""
     lines = [box_line(0, 0.3, 0.3, 0.1, 0.1), box_line(1, 0.7, 0.7, 0.3, 0.1)]
     _, _, res = _run(make_dataset, {"train": {"a": lines}})
-    assert res.size_stats.loc[(TOTAL, "width"), "count"] == 2
-    assert res.size_stats.loc[(TOTAL, "width"), "min"] == pytest.approx(0.1)
-    assert res.size_stats.loc[(TOTAL, "width"), "max"] == pytest.approx(0.3)
+    assert res.overall_size_stats.loc["width", "count"] == 2
+    assert res.overall_size_stats.loc["width", "min"] == pytest.approx(0.1)
+    assert res.overall_size_stats.loc["width", "max"] == pytest.approx(0.3)
     assert res.size_stats.loc[(1, "aspect"), "median"] == pytest.approx(3.0)
 
 
@@ -345,9 +344,9 @@ def test_edges_touching_and_exceeding(make_dataset):
     assert e.loc[0, "touching_pct"] == pytest.approx(50.0)
     assert e.loc[1, ["n", "touching", "exceeding"]].tolist() == [2, 2, 1]
     assert e.loc[1, "exceeding_pct"] == pytest.approx(50.0)
-    assert e.loc[TOTAL, ["n", "touching", "exceeding"]].tolist() == [6, 4, 1]
+    assert res.overall["edges"][["n", "touching", "exceeding"]].tolist() == [6, 4, 1]
     n_findings = int((validation.findings["code"] == "box_exceeds_image").sum())
-    assert n_findings == int(e.loc[TOTAL, "exceeding"]) == 1
+    assert n_findings == int(res.overall["edges"]["exceeding"]) == 1
 
 
 def test_edges_exceeding_matches_findings_exactly(make_dataset):
@@ -362,7 +361,7 @@ def test_edges_exceeding_matches_findings_exactly(make_dataset):
     assert len(f) == 4
     for cid in (0, 1, 2):
         assert res.edges.loc[cid, "exceeding"] == per_class.get(cid, 0)
-    assert res.edges.loc[TOTAL, "exceeding"] == 4
+    assert res.overall["edges"]["exceeding"] == 4
     assert (res.edges["exceeding"] <= res.edges["touching"]).all()
 
 
@@ -474,12 +473,12 @@ def test_position_default_min_boxes_blocks_small_classes(make_dataset):
 
 
 def test_position_all_row(make_dataset):
-    """'all' row pools classes: class 0 top x2, class 1 bottom x2 -> 50/50."""
+    """The overall row pools classes: class 0 top x2, class 1 bottom x2 -> 50/50."""
     lines = [box_line(0, 0.2, 0.2, 0.05, 0.05), box_line(0, 0.3, 0.3, 0.05, 0.05),
              box_line(1, 0.8, 0.7, 0.05, 0.05), box_line(1, 0.7, 0.8, 0.05, 0.05)]
     _, _, res = _run(make_dataset, {"train": {"a": lines}})
-    assert res.position.loc[TOTAL, "n"] == 4
-    assert res.position.loc[TOTAL, "top_pct"] == pytest.approx(50.0)
+    assert res.overall["position"]["n"] == 4
+    assert res.overall["position"]["top_pct"] == pytest.approx(50.0)
     assert res.position.loc[0, "top_pct"] == pytest.approx(100.0)
     assert res.position.loc[1, "bottom_pct"] == pytest.approx(100.0)
 
@@ -499,18 +498,18 @@ def test_no_valid_boxes_does_not_crash(make_dataset, files):
     assert res.class_heatmaps == {}
     for hist in res.histograms.values():
         assert int(hist.counts.sum()) == 0
-    assert list(res.size_buckets.index) == [TOTAL]
-    assert res.size_buckets.loc[TOTAL, "n"] == 0
+    assert list(res.size_buckets.index) == []
+    assert res.overall["size_buckets"]["n"] == 0
     for b in SIZE_BUCKETS:
-        assert res.size_buckets.loc[TOTAL, b] == 0
-        assert res.size_buckets.loc[TOTAL, f"{b}_pct"] == 0.0
-    assert res.edges.loc[TOTAL, ["n", "touching", "exceeding"]].tolist() == [0, 0, 0]
-    assert res.edges.loc[TOTAL, "touching_pct"] == 0.0
-    assert res.position.loc[TOTAL, "n"] == 0
-    assert bool(res.position.loc[TOTAL, "biased"]) is False
-    assert res.position.loc[TOTAL, "center_pct"] == 0.0
-    assert res.size_stats.loc[(TOTAL, "width"), "count"] == 0
-    assert np.isnan(res.size_stats.loc[(TOTAL, "width"), "median"])
+        assert res.overall["size_buckets"][b] == 0
+        assert res.overall["size_buckets"][f"{b}_pct"] == 0.0
+    assert res.overall["edges"][["n", "touching", "exceeding"]].tolist() == [0, 0, 0]
+    assert res.overall["edges"]["touching_pct"] == 0.0
+    assert res.overall["position"]["n"] == 0
+    assert bool(res.overall["position"]["biased"]) is False
+    assert res.overall["position"]["center_pct"] == 0.0
+    assert res.overall_size_stats.loc["width", "count"] == 0
+    assert np.isnan(res.overall_size_stats.loc["width", "median"])
 
 
 def test_heatmap_grid_boundaries_use_floor(make_dataset):

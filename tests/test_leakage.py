@@ -213,12 +213,12 @@ def test_pairs_exact_rows(main) -> None:
     assert list(p.index) == [("train", "valid"), ("train", "test"), ("valid", "test")]
     assert p.loc[("train", "valid"), "files"] == 2
     assert p.loc[("train", "valid"), "high_confidence"] == 1
-    assert p.loc[("train", "valid"), "pct_of_b"] == pytest.approx(50.0)
+    assert p.loc[("train", "valid"), "b_pct"] == pytest.approx(50.0)
     assert p.loc[("train", "test"), "files"] == 1
     assert p.loc[("train", "test"), "high_confidence"] == 1
-    assert p.loc[("train", "test"), "pct_of_b"] == pytest.approx(100 / 3)
+    assert p.loc[("train", "test"), "b_pct"] == pytest.approx(100 / 3)
     assert p.loc[("valid", "test"), "files"] == 1
-    assert p.loc[("valid", "test"), "pct_of_b"] == pytest.approx(100 / 3)
+    assert p.loc[("valid", "test"), "b_pct"] == pytest.approx(100 / 3)
 
 
 def test_pairs_coarse_excludes_exact(main) -> None:
@@ -228,27 +228,27 @@ def test_pairs_coarse_excludes_exact(main) -> None:
     assert list(p.index) == [("train", "valid"), ("train", "test"), ("valid", "test")]
     assert p["files"].tolist() == [1, 1, 1]
     assert p["high_confidence"].tolist() == [1, 1, 1]
-    assert p.loc[("train", "valid"), "pct_of_b"] == pytest.approx(25.0)
-    assert p.loc[("train", "test"), "pct_of_b"] == pytest.approx(100 / 3)
+    assert p.loc[("train", "valid"), "b_pct"] == pytest.approx(25.0)
+    assert p.loc[("train", "test"), "b_pct"] == pytest.approx(100 / 3)
 
 
 def test_pairs_columns_and_row_count(main) -> None:
     """pairs: 3 split pairs x 2 levels = 6 rows with the documented columns."""
     _, result = main
-    assert list(result.pairs.columns) == ["level", "a", "b", "files", "high_confidence", "pct_of_b"]
+    assert list(result.pairs.columns) == ["level", "a", "b", "files", "high_confidence", "b_pct"]
     assert len(result.pairs) == 6
     assert result.pairs["level"].tolist() == ["exact"] * 3 + ["coarse"] * 3
 
 
 def test_pairs_pct_denominator_is_nonempty_files(make_dataset) -> None:
-    """pct_of_b uses b's non-empty files: 1 match / (2 non-empty of 5 files) = 50%."""
+    """b_pct uses b's non-empty files: 1 match / (2 non-empty of 5 files) = 50%."""
     _, result = _analyze(make_dataset, {
         "train": {"t": [A]},
         "valid": {"v1": [A], "v2": [B_], "e1": [], "e2": [], "e3": []},
     })
     row = result.pairs[(result.pairs["level"] == "exact")].iloc[0]
     assert (row["a"], row["b"], row["files"]) == ("train", "valid", 1)
-    assert row["pct_of_b"] == pytest.approx(50.0)
+    assert row["b_pct"] == pytest.approx(50.0)
 
 
 def test_pairs_zero_when_no_leakage(make_dataset) -> None:
@@ -256,7 +256,7 @@ def test_pairs_zero_when_no_leakage(make_dataset) -> None:
     _, result = _analyze(make_dataset, {"train": {"t": [A]}, "valid": {"v": [B_]}, "test": {"s": [C]}})
     assert len(result.pairs) == 6
     assert (result.pairs["files"] == 0).all()
-    assert (result.pairs["pct_of_b"] == 0).all()
+    assert (result.pairs["b_pct"] == 0).all()
 
 
 def test_pairs_val_alias_maps_to_valid(make_dataset) -> None:
@@ -272,13 +272,13 @@ def test_within_split_main(main) -> None:
     """Main set: train has one extra copy (t4 of t3) = 1/5 = 20%; valid/test none, both levels."""
     _, result = main
     w = result.within_split
-    assert list(w.columns) == ["level", "split", "duplicates", "pct"]
+    assert list(w.columns) == ["level", "split", "duplicates", "duplicates_pct"]
     assert len(w) == 6
     for level in LEVELS:
         rows = w[w["level"] == level].set_index("split")
         assert list(rows.index) == ["train", "valid", "test"]
         assert rows["duplicates"].tolist() == [1, 0, 0]
-        assert rows.loc["train", "pct"] == pytest.approx(20.0)
+        assert rows.loc["train", "duplicates_pct"] == pytest.approx(20.0)
 
 
 def test_within_split_k_copies_count_k_minus_one(make_dataset) -> None:
@@ -287,7 +287,7 @@ def test_within_split_k_copies_count_k_minus_one(make_dataset) -> None:
                                                   "c": [C]}})
     row = result.within_split[(result.within_split["level"] == "exact")].iloc[0]
     assert row["duplicates"] == 3
-    assert row["pct"] == pytest.approx(50.0)
+    assert row["duplicates_pct"] == pytest.approx(50.0)
 
 
 def test_within_split_coarse_includes_exact_copies(make_dataset) -> None:
@@ -296,7 +296,7 @@ def test_within_split_coarse_includes_exact_copies(make_dataset) -> None:
     w = result.within_split.set_index("level")
     assert w.loc["exact", "duplicates"] == 1
     assert w.loc["coarse", "duplicates"] == 2
-    assert w.loc["coarse", "pct"] == pytest.approx(50.0)
+    assert w.loc["coarse", "duplicates_pct"] == pytest.approx(50.0)
     # The coarse group is kept whole (f3 plus its exact partners f1, f2) so the link is traceable.
     coarse_ids = set(result.groups.loc[result.groups["level"] == "coarse", "file_id"])
     assert coarse_ids == {_fid(ds, "train", "f1"), _fid(ds, "train", "f2"), _fid(ds, "train", "f3")}
@@ -343,7 +343,7 @@ def test_issues_main(main) -> None:
     assert tv.split == "valid"
     assert tv.params == {"a": "train", "b": "valid", "count": 2, "high": 1, "percent": 50.0, "decimals": 2}
     tt = next(i for i in by_code["leakage_exact"] if i.params["b"] == "test" and i.params["a"] == "train")
-    assert tt.params["percent"] == 33.3
+    assert tt.params["percent"] == pytest.approx(100 / 3)
     coarse_tv = next(i for i in by_code["leakage_coarse"] if i.params["b"] == "valid")
     assert coarse_tv.params == {"a": "train", "b": "valid", "count": 1, "high": 1, "percent": 25.0, "decimals": 2}
     dup = by_code["duplicate_label_files"][0]
@@ -432,7 +432,7 @@ def test_single_split(make_dataset) -> None:
     """One split: no pair rows, within-split copies still found, only duplicate issue."""
     _, result = _analyze(make_dataset, {"train": {"x": [A, B_], "y": [B_, A], "z": [C]}})
     assert result.pairs.empty
-    assert list(result.pairs.columns) == ["level", "a", "b", "files", "high_confidence", "pct_of_b"]
+    assert list(result.pairs.columns) == ["level", "a", "b", "files", "high_confidence", "b_pct"]
     w = result.within_split.set_index("level")
     assert w.loc["exact", "duplicates"] == 1
     assert [i.code for i in result.issues] == ["duplicate_label_files"]
@@ -446,7 +446,7 @@ def test_all_files_empty(make_dataset) -> None:
                                            "n_boxes", "high_confidence"]
     assert len(result.pairs) == 2
     assert (result.pairs["files"] == 0).all()
-    assert (result.pairs["pct_of_b"] == 0).all()
+    assert (result.pairs["b_pct"] == 0).all()
     assert (result.within_split["duplicates"] == 0).all()
     assert result.issues == []
 
@@ -491,7 +491,7 @@ def test_pct_denominator_excludes_files_without_boxes(make_dataset) -> None:
     two = ["0 0.2 0.2 0.1 0.1", "1 0.6 0.6 0.1 0.1"]
     _, result = _analyze(make_dataset, {"train": {"a": two}, "valid": {"b": two, "bad": ["oops"]}})
     row = result.pairs.set_index(["level", "a", "b"]).loc[("exact", "train", "valid")]
-    assert row["pct_of_b"] == pytest.approx(100.0)
+    assert row["b_pct"] == pytest.approx(100.0)
 
 
 def test_absurd_coordinates_do_not_overflow(make_dataset) -> None:

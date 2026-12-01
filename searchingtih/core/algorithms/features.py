@@ -40,11 +40,22 @@ def box_outlier_features(boxes: pd.DataFrame) -> np.ndarray:
     return np.column_stack([shape, position, shape[:, :2] - medians])
 
 
-def image_features(dataset_files: pd.DataFrame, boxes: pd.DataFrame, num_classes: int) -> tuple[np.ndarray, pd.DataFrame]:
-    """Per-image feature matrix from valid boxes.
+def _per_image_mean(rows: np.ndarray, values: np.ndarray, n_boxes: np.ndarray) -> np.ndarray:
+    """Mean of ``values`` per image row (0 for images without boxes)."""
+    sums = np.bincount(rows, weights=values, minlength=len(n_boxes)) if len(values) else np.zeros(len(n_boxes))
+    return np.divide(sums, n_boxes, out=np.zeros(len(n_boxes)), where=n_boxes > 0)
 
-    Columns: share of each frequent class, log(1 + boxes), mean/std of log area, mean center x/y.
-    Images without valid boxes get zeros (and a ``background`` flag column).
+
+def image_features(dataset_files: pd.DataFrame, boxes: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame]:
+    """Per-image feature matrix from valid boxes (every label file is one image).
+
+    Columns: share of each of the :data:`MAX_CLASS_COLUMNS` most frequent classes, log(1 + boxes),
+    mean and std of log normalized area, mean center x and y, and a background flag. Images without
+    valid boxes get zeros except the flag.
+
+    Args:
+        dataset_files: ``Dataset.files``.
+        boxes: Valid boxes (``file_id``, ``class_id``, normalized coordinates).
 
     Returns:
         ``(matrix, index_frame)`` where ``index_frame`` has ``file_id``, ``split``, ``file`` and
@@ -68,18 +79,14 @@ def image_features(dataset_files: pd.DataFrame, boxes: pd.DataFrame, num_classes
     shares = np.divide(counts, n_boxes[:, None], out=np.zeros_like(counts), where=n_boxes[:, None] > 0)
 
     log_area = np.log(boxes["width"].to_numpy() * boxes["height"].to_numpy() + _EPS) if len(boxes) else np.empty(0)
-    sum_area = np.bincount(rows, weights=log_area, minlength=n_images)
-    sum_sq = np.bincount(rows, weights=log_area ** 2, minlength=n_images)
-    mean_area = np.divide(sum_area, n_boxes, out=np.zeros(n_images), where=n_boxes > 0)
-    var_area = np.divide(sum_sq, n_boxes, out=np.zeros(n_images), where=n_boxes > 0) - mean_area ** 2
-    mean_x = np.divide(np.bincount(rows, weights=boxes["x_center"].to_numpy() if len(boxes) else None,
-                                   minlength=n_images), n_boxes, out=np.zeros(n_images), where=n_boxes > 0)
-    mean_y = np.divide(np.bincount(rows, weights=boxes["y_center"].to_numpy() if len(boxes) else None,
-                                   minlength=n_images), n_boxes, out=np.zeros(n_images), where=n_boxes > 0)
+    mean_area = _per_image_mean(rows, log_area, n_boxes)
+    var_area = _per_image_mean(rows, log_area ** 2, n_boxes) - mean_area ** 2
+    mean_x = _per_image_mean(rows, boxes["x_center"].to_numpy(), n_boxes)
+    mean_y = _per_image_mean(rows, boxes["y_center"].to_numpy(), n_boxes)
     background = (n_boxes == 0).astype(float)
     matrix = np.column_stack([shares, np.log1p(n_boxes), mean_area, np.sqrt(np.clip(var_area, 0, None)),
                               mean_x, mean_y, background])
     classes_sorted = np.array(sorted(column_of), dtype=np.int64)
-    dominant = np.where(n_boxes > 0, classes_sorted[counts.argmax(axis=1)] if len(column_of) else -1, -1)
-    files["dominant_class"] = dominant
+    dominant = classes_sorted[counts.argmax(axis=1)] if len(column_of) else np.full(n_images, -1)
+    files["dominant_class"] = np.where(n_boxes > 0, dominant, -1)
     return matrix, files

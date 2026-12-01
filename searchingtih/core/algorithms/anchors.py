@@ -11,12 +11,16 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from searchingtih.core.algorithms.base import Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows
+from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
+                                               sampled_from)
 from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
 
-MAX_SAMPLES = 100_000
 MAX_ITERATIONS = 300
+#: IoU above which a box counts as 'covered' by an anchor in the recall summary.
+RECALL_IOU = 0.5
+#: Sizes are compared after rounding to this many pixel decimals when counting distinct sizes.
+_DISTINCT_DECIMALS = 3
 
 
 def wh_iou(sizes: np.ndarray, centroids: np.ndarray) -> np.ndarray:
@@ -63,7 +67,12 @@ def iou_kmeans(sizes: np.ndarray, k: int, rng: np.random.Generator) -> tuple[np.
 
 @register
 class KMeansAnchors(Algorithm):
-    """IoU-based K-Means over box width/height."""
+    """IoU-based K-Means over box width/height.
+
+    Tables: ``anchors`` (``cluster``, ``width_px``, ``height_px``, ``share_pct``) sorted by area.
+    Summary: ``mean_iou`` (mean best IoU of boxes to anchors), ``recall_iou`` (share of boxes whose
+    best IoU exceeds :data:`RECALL_IOU`).
+    """
 
     id = "kmeans"
     order = 10
@@ -73,10 +82,10 @@ class KMeansAnchors(Algorithm):
         boxes = context.valid_boxes()
         k = params["k"]
         sizes_all = boxes[["w_px", "h_px"]].to_numpy()
-        distinct = len(np.unique(np.round(sizes_all, 3), axis=0)) if len(sizes_all) else 0
+        distinct = len(np.unique(np.round(sizes_all, _DISTINCT_DECIMALS), axis=0)) if len(sizes_all) else 0
         if distinct < k:
             raise SearchingtihError("not_enough_data", needed=k, available=distinct)
-        rows = sample_rows(len(sizes_all), MAX_SAMPLES, context.rng())
+        rows = sample_rows(len(sizes_all), context.limits.kmeans_samples, context.rng())
         sizes = sizes_all[rows]
         centroids, assignment = iou_kmeans(sizes, k, context.rng())
         best_iou = wh_iou(sizes, centroids).max(axis=1)
@@ -87,6 +96,6 @@ class KMeansAnchors(Algorithm):
         })
         return AlgorithmResult(
             self.id, params, n_findings=k, tables={"anchors": table},
-            summary={"mean_iou": float(best_iou.mean()), "recall_iou_0.5": float((best_iou > 0.5).mean())},
-            sampled_from=len(sizes_all) if len(rows) < len(sizes_all) else None, n_used=len(sizes),
+            summary={"mean_iou": float(best_iou.mean()), "recall_iou": float((best_iou > RECALL_IOU).mean())},
+            sampled_from=sampled_from(len(sizes_all), len(sizes)), n_used=len(sizes),
         )

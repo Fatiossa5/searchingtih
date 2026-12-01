@@ -69,7 +69,7 @@ def test_image_features_background_and_values(make_dataset: Callable[..., Path])
                   "bg": []},
         "valid": {"c": [box_line(0, 0.5, 0.5, 0.2, 0.2)]},
     })
-    matrix, index = image_features(ctx.dataset.files, ctx.valid_boxes(), ctx.dataset.num_classes)
+    matrix, index = image_features(ctx.dataset.files, ctx.valid_boxes())
     assert len(index) == 3 == matrix.shape[0]
     assert list(index.columns) == ["file_id", "split", "file", "dominant_class"]
     # columns: share(0), share(1), log1p(n), mean log area, std log area, mean x, mean y, background
@@ -91,7 +91,7 @@ def test_image_features_background_and_values(make_dataset: Callable[..., Path])
 def test_image_features_invalid_boxes_excluded(make_dataset: Callable[..., Path]) -> None:
     """A file whose only box is invalid (unknown class) counts as background in image features."""
     ctx = _ctx(make_dataset, {"train": {"bad": ["7 0.5 0.5 0.1 0.1"], "ok": [box_line(0, 0.5, 0.5, 0.1, 0.1)]}})
-    _, index = image_features(ctx.dataset.files, ctx.valid_boxes(), ctx.dataset.num_classes)
+    _, index = image_features(ctx.dataset.files, ctx.valid_boxes())
     dominant = dict(zip(index["file"].map(lambda f: Path(f).stem), index["dominant_class"]))
     assert dominant == {"bad": -1, "ok": 0}
 
@@ -99,7 +99,7 @@ def test_image_features_invalid_boxes_excluded(make_dataset: Callable[..., Path]
 def test_image_features_all_background(make_dataset: Callable[..., Path]) -> None:
     """No boxes at all -> one row per image, background flag set, dominant_class -1, no NaN."""
     ctx = _ctx(make_dataset, {"train": {"a": [], "b": []}})
-    matrix, index = image_features(ctx.dataset.files, ctx.valid_boxes(), ctx.dataset.num_classes)
+    matrix, index = image_features(ctx.dataset.files, ctx.valid_boxes())
     assert matrix.shape[0] == 2
     assert (matrix[:, -1] == 1).all()
     assert (index["dominant_class"] == -1).all()

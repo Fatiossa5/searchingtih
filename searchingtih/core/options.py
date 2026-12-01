@@ -246,3 +246,39 @@ class LeakageOptions:
         _check_int(self, "min_boxes_high_confidence", 1)
         if not isinstance(self.check_names, bool):
             raise SearchingtihError("invalid_option", name="check_names", value=repr(self.check_names))
+
+
+@dataclass(frozen=True)
+class AlgorithmLimits:
+    """Sampling caps of the selectable algorithms.
+
+    These are performance settings (lower them on slow machines), not analysis parameters;
+    whenever a cap is hit, the result reports ``sampled_from`` so reports can say so.
+
+    Attributes:
+        kmeans_samples: Boxes used by IoU K-Means.
+        density_samples: Box centers used by HDBSCAN/DBSCAN.
+        isolation_forest_samples: Boxes used by Isolation Forest.
+        per_class_samples: Boxes per class used by LOF and Gaussian Mixture.
+        pca_samples: Images projected by PCA.
+        tsne_samples: Images embedded by t-SNE (quadratic cost).
+        umap_samples: Images embedded by UMAP.
+        ood_train_samples: Training images used as reference for the out-of-distribution check.
+        max_listed: Rows kept in per-item result tables (most notable first).
+    """
+
+    kmeans_samples: int = 100_000
+    density_samples: int = 20_000
+    isolation_forest_samples: int = 200_000
+    per_class_samples: int = 20_000
+    pca_samples: int = 100_000
+    tsne_samples: int = 5_000
+    umap_samples: int = 20_000
+    ood_train_samples: int = 20_000
+    max_listed: int = 500
+
+    def __post_init__(self) -> None:
+        for name in ("kmeans_samples", "density_samples", "isolation_forest_samples", "per_class_samples",
+                     "pca_samples", "tsne_samples", "umap_samples", "ood_train_samples"):
+            _check_int(self, name, 100, 10_000_000)
+        _check_int(self, "max_listed", 1, 1_000_000)

@@ -1,4 +1,8 @@
-"""Box-level anomaly detection: Isolation Forest (dataset-wide) and LOF (within each class)."""
+"""Box-level anomaly detection: Isolation Forest (dataset-wide) and LOF (within each class).
+
+Both return an ``outliers`` table (most anomalous first, at most ``limits.max_listed`` rows) with
+columns :data:`OUTLIER_COLUMNS`; a higher ``score`` means more anomalous in both algorithms.
+"""
 
 from __future__ import annotations
 
@@ -9,22 +13,23 @@ import pandas as pd
 from sklearn.ensemble import IsolationForest
 from sklearn.neighbors import LocalOutlierFactor
 
-from searchingtih.core.algorithms.base import Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows
+from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec,
+                                               iter_class_samples, largest_class_size, sample_rows, sampled_from)
 from searchingtih.core.algorithms.features import box_outlier_features, box_shape_features, standardize
 from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.models import COORD_COLUMNS
 
-MAX_SAMPLES = 200_000
-MAX_PER_CLASS = 20_000
-#: Outlier tables list at most this many boxes (most anomalous first).
-MAX_LISTED = 500
-_LISTED_COLUMNS = ["split", "file", "line", "class_id", "x_center", "y_center", "width", "height", "score"]
+#: Minimum valid boxes for Isolation Forest to be meaningful.
+MIN_BOXES = 50
+N_ESTIMATORS = 200
+OUTLIER_COLUMNS: tuple[str, ...] = ("split", "file", "line", "class_id", *COORD_COLUMNS, "score")
 
 
-def _outlier_table(boxes: pd.DataFrame, rows: np.ndarray, scores: np.ndarray) -> pd.DataFrame:
+def _outlier_table(boxes: pd.DataFrame, rows: np.ndarray, scores: np.ndarray, max_listed: int) -> pd.DataFrame:
     """Rows of the most anomalous boxes; higher ``score`` = more anomalous."""
-    order = np.argsort(-scores, kind="stable")[:MAX_LISTED]
-    table = boxes.iloc[rows[order]][_LISTED_COLUMNS[:-1]].reset_index(drop=True)
+    order = np.argsort(-scores, kind="stable")[:max_listed]
+    table = boxes.iloc[rows[order]][list(OUTLIER_COLUMNS[:-1])].reset_index(drop=True)
     table["split"] = table["split"].astype(str)
     table["file"] = table["file"].astype(str)
     table["score"] = scores[order]
@@ -33,7 +38,11 @@ def _outlier_table(boxes: pd.DataFrame, rows: np.ndarray, scores: np.ndarray) ->
 
 @register
 class IsolationForestOutliers(Algorithm):
-    """Boxes whose size, shape or position is unlike the rest of the dataset."""
+    """Boxes whose size, shape or position is unlike the rest of the dataset.
+
+    Features: log size and aspect, center position and deviation from the class median size.
+    Tables: ``outliers``. ``n_findings`` = boxes flagged (≈ ``contamination_pct`` of the sample).
+    """
 
     id = "isolation_forest"
     order = 30
@@ -41,25 +50,27 @@ class IsolationForestOutliers(Algorithm):
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
         boxes = context.valid_boxes()
-        if len(boxes) < 50:
-            raise SearchingtihError("not_enough_data", needed=50, available=len(boxes))
-        rows = sample_rows(len(boxes), MAX_SAMPLES, context.rng())
+        if len(boxes) < MIN_BOXES:
+            raise SearchingtihError("not_enough_data", needed=MIN_BOXES, available=len(boxes))
+        rows = sample_rows(len(boxes), context.limits.isolation_forest_samples, context.rng())
         features = standardize(box_outlier_features(boxes.iloc[rows]))
         model = IsolationForest(contamination=params["contamination_pct"] / 100.0, random_state=context.seed,
-                                n_estimators=200)
+                                n_estimators=N_ESTIMATORS)
         flags = model.fit_predict(features) == -1
         scores = -model.score_samples(features)
-        outliers = rows[flags]
-        return AlgorithmResult(
-            self.id, params, n_findings=int(flags.sum()),
-            tables={"outliers": _outlier_table(boxes, outliers, scores[flags])},
-            sampled_from=len(boxes) if len(rows) < len(boxes) else None, n_used=len(rows),
-        )
+        table = _outlier_table(boxes, rows[flags], scores[flags], context.limits.max_listed)
+        return AlgorithmResult(self.id, params, n_findings=int(flags.sum()), tables={"outliers": table},
+                               sampled_from=sampled_from(len(boxes), len(rows)), n_used=len(rows))
 
 
 @register
 class ClassLocalOutliers(Algorithm):
-    """Boxes whose size/shape is unusual compared with other boxes of the same class."""
+    """Boxes whose size/shape is unusual compared with other boxes of the same class.
+
+    Runs LOF separately per class on log width, log height and log aspect; classes with at most
+    ``n_neighbors`` boxes are skipped. Tables: ``outliers``, ``per_class`` (``class_id``, ``n``,
+    ``outliers``). Summary: ``classes_skipped``.
+    """
 
     id = "lof"
     order = 40
@@ -70,36 +81,27 @@ class ClassLocalOutliers(Algorithm):
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
         boxes = context.valid_boxes()
-        rng = context.rng()
         k = params["n_neighbors"]
         found_rows: list[np.ndarray] = []
         found_scores: list[np.ndarray] = []
         per_class = []
-        used = skipped = 0
         sampled = False
-        for class_id, positions in boxes.groupby("class_id").indices.items():
-            context.check_cancel()
-            if len(positions) <= k:
-                skipped += 1
-                continue
-            rows = positions[sample_rows(len(positions), MAX_PER_CLASS, rng)]
-            sampled |= len(rows) < len(positions)
+        for class_id, rows, was_sampled in iter_class_samples(context, boxes, k + 1, context.limits.per_class_samples):
             features = standardize(box_shape_features(boxes.iloc[rows]))
             model = LocalOutlierFactor(n_neighbors=k, contamination=params["contamination_pct"] / 100.0)
             flags = model.fit_predict(features) == -1
             found_rows.append(rows[flags])
             found_scores.append(-model.negative_outlier_factor_[flags])
-            per_class.append({"class_id": int(class_id), "n": len(rows), "outliers": int(flags.sum())})
-            used += len(rows)
+            per_class.append({"class_id": class_id, "n": len(rows), "outliers": int(flags.sum())})
+            sampled |= was_sampled
         if not per_class:
-            raise SearchingtihError("not_enough_data", needed=k + 1, available=int(boxes["class_id"].value_counts().max())
-                                    if len(boxes) else 0)
-        rows_all = np.concatenate(found_rows)
-        scores_all = np.concatenate(found_scores)
+            raise SearchingtihError("not_enough_data", needed=k + 1, available=largest_class_size(boxes))
+        rows_all, scores_all = np.concatenate(found_rows), np.concatenate(found_scores)
+        n_classes = boxes["class_id"].nunique()
         return AlgorithmResult(
             self.id, params, n_findings=len(rows_all),
-            tables={"outliers": _outlier_table(boxes, rows_all, scores_all),
+            tables={"outliers": _outlier_table(boxes, rows_all, scores_all, context.limits.max_listed),
                     "per_class": pd.DataFrame(per_class)},
-            summary={"classes_skipped": float(skipped)}, n_used=used,
-            sampled_from=len(boxes) if sampled else None,
+            summary={"classes_skipped": int(n_classes - len(per_class))},
+            n_used=int(sum(p["n"] for p in per_class)), sampled_from=len(boxes) if sampled else None,
         )

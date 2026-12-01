@@ -9,6 +9,7 @@ saw during training.
 
 from __future__ import annotations
 
+from abc import abstractmethod
 from typing import Any
 
 import numpy as np
@@ -17,23 +18,27 @@ from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 from sklearn.neighbors import NearestNeighbors
 
-from searchingtih.core.algorithms.base import Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows
+from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
+                                               sampled_from)
 from searchingtih.core.algorithms.features import image_features, standardize
 from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.models import TRAIN
 
 MIN_IMAGES = 10
-MAX_OOD_TRAIN = 20_000
-MAX_LISTED = 500
+POINT_COLUMNS: tuple[str, ...] = ("split", "file", "dominant_class", "x", "y")
+OOD_COLUMNS: tuple[str, ...] = ("split", "file", "distance", "threshold")
 
 
-def _ood(matrix: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random.Generator) -> pd.DataFrame:
+def _ood(matrix: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random.Generator,
+         max_train: int, max_listed: int) -> pd.DataFrame:
     """Evaluation images far from every training image (nearest-neighbour distance test)."""
-    is_train = (index["split"] == "train").to_numpy()
+    is_train = (index["split"] == TRAIN).to_numpy()
     if is_train.sum() < 2 or is_train.all():
-        return pd.DataFrame(columns=["split", "file", "distance", "threshold"])
+        return pd.DataFrame({c: pd.Series(dtype="float64" if c in ("distance", "threshold") else "object")
+                             for c in OOD_COLUMNS})
     train_rows = np.flatnonzero(is_train)
-    train_rows = train_rows[sample_rows(len(train_rows), MAX_OOD_TRAIN, rng)]
+    train_rows = train_rows[sample_rows(len(train_rows), max_train, rng)]
     model = NearestNeighbors(n_neighbors=2).fit(matrix[train_rows])
     train_distance = model.kneighbors(matrix[train_rows])[0][:, 1]  # skip the point itself
     threshold = float(np.percentile(train_distance, percentile))
@@ -43,34 +48,51 @@ def _ood(matrix: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.ran
     table = index.iloc[eval_rows[far]][["split", "file"]].reset_index(drop=True)
     table["distance"] = distance[far]
     table["threshold"] = threshold
-    return table.sort_values("distance", ascending=False, kind="stable").head(MAX_LISTED).reset_index(drop=True)
+    return table.sort_values("distance", ascending=False, kind="stable").head(max_listed).reset_index(drop=True)
 
 
 class _Embedding(Algorithm):
-    """Shared pipeline; subclasses implement :meth:`embed`."""
+    """Shared pipeline of the image-map algorithms; subclasses implement :meth:`embed`.
 
-    max_samples = 20_000
+    Tables: ``points`` (:data:`POINT_COLUMNS`, one row per embedded image) and
+    ``out_of_distribution`` (:data:`OOD_COLUMNS`, farthest first). ``n_findings`` = evaluation
+    images unlike any training image. Summary: ``ood_threshold``.
+    """
 
+    #: Name of the :class:`~searchingtih.core.options.AlgorithmLimits` field capping the sample.
+    limit_field = "pca_samples"
+
+    @abstractmethod
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
-        raise NotImplementedError
+        """Project standardized image features.
+
+        Args:
+            matrix: ``(N, F)`` standardized features.
+            params: Validated parameters.
+            seed: Random seed.
+
+        Returns:
+            ``(N, 2)`` coordinates.
+        """
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
         boxes = context.valid_boxes()
-        matrix, index = image_features(context.dataset.files, boxes, context.dataset.num_classes)
+        matrix, index = image_features(context.dataset.files, boxes)
         if len(index) < MIN_IMAGES:
             raise SearchingtihError("not_enough_data", needed=MIN_IMAGES, available=len(index))
         matrix = standardize(matrix)
         rng = context.rng()
-        ood = _ood(matrix, index, params["ood_percentile"], rng)
+        limits = context.limits
+        ood = _ood(matrix, index, params["ood_percentile"], rng, limits.ood_train_samples, limits.max_listed)
         context.check_cancel()
-        rows = sample_rows(len(index), self.max_samples, rng)
+        rows = sample_rows(len(index), getattr(limits, self.limit_field), rng)
         coords = self.embed(matrix[rows], params, context.seed)
         points = index.iloc[rows][["split", "file", "dominant_class"]].reset_index(drop=True)
         points["x"], points["y"] = coords[:, 0], coords[:, 1]
         return AlgorithmResult(
             self.id, params, n_findings=len(ood), tables={"points": points, "out_of_distribution": ood},
             summary={"ood_threshold": float(ood["threshold"].iloc[0]) if len(ood) else float("nan")},
-            sampled_from=len(index) if len(rows) < len(index) else None, n_used=len(rows),
+            sampled_from=sampled_from(len(index), len(rows)), n_used=len(rows),
         )
 
 
@@ -83,7 +105,7 @@ class PCAEmbedding(_Embedding):
 
     id = "pca"
     order = 50
-    max_samples = 100_000
+    limit_field = "pca_samples"
     params = (_OOD_PARAM,)
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
@@ -98,7 +120,7 @@ class TSNEEmbedding(_Embedding):
 
     id = "tsne"
     order = 60
-    max_samples = 5_000
+    limit_field = "tsne_samples"
     params = (ParamSpec("perplexity", "float", 30.0, 2.0, 100.0), _OOD_PARAM)
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
@@ -113,6 +135,7 @@ class UMAPEmbedding(_Embedding):
     id = "umap"
     order = 70
     requires = "umap"
+    limit_field = "umap_samples"
     params = (ParamSpec("n_neighbors", "int", 15, 2, 200), _OOD_PARAM)
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:

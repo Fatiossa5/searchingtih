@@ -15,6 +15,12 @@ from searchingtih.core.issues import Issue
 
 #: Canonical split names in display order.
 SPLIT_ORDER: tuple[str, ...] = ("train", "valid", "test")
+#: The training split (reference for consistency, leakage and out-of-distribution checks).
+TRAIN: str = SPLIT_ORDER[0]
+#: Column label for "all splits combined" in split × class tables.
+TOTAL: str = "all"
+#: Normalized box coordinate columns of :attr:`Dataset.boxes`.
+COORD_COLUMNS: tuple[str, ...] = ("x_center", "y_center", "width", "height")
 #: Shared dtype for every ``split`` column, so frames from different datasets align.
 SPLIT_DTYPE = pd.CategoricalDtype(categories=list(SPLIT_ORDER), ordered=True)
 
@@ -60,6 +66,16 @@ def frame_from_columns(columns: dict[str, list], schema: dict[str, object]) -> p
     """
     frame = pd.DataFrame({name: columns[name] for name in schema})
     return frame.astype(schema)
+
+
+def empty_frame(schema: dict[str, object]) -> pd.DataFrame:
+    """Zero-row DataFrame with exactly the schema columns and dtypes (empty results keep types)."""
+    return pd.DataFrame({name: pd.Series(dtype=dtype) for name, dtype in schema.items()})
+
+
+def percent(part: float | int, whole: float | int) -> float:
+    """``100 * part / whole``, or ``0.0`` when ``whole`` is zero."""
+    return 100.0 * part / whole if whole else 0.0
 
 
 @dataclass

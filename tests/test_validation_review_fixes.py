@@ -117,7 +117,7 @@ def test_dropped_images_mirror_trainer(make_dataset: Callable[..., Path]) -> Non
     dropped = set(ds.files.loc[ds.files["file_id"].isin(res.dropped_file_ids), "key"])
     assert dropped == {"neg", "big", "cls", "fmt"}
     issue = next(i for i in res.issues if i.code == "images_dropped_in_training")
-    assert issue.params == {"count": 4, "percent": round(100 * 4 / 6, 1)}
+    assert issue.params["count"] == 4 and issue.params["percent"] == pytest.approx(100 * 4 / 6)
 
 
 def test_skipped_pairwise_count_uses_valid_boxes(make_dataset: Callable[..., Path]) -> None:

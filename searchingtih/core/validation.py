@@ -29,7 +29,7 @@ import pandas as pd
 from searchingtih.core.boxmath import count_group_pairs, group_pairs, oversized_groups, paired_iou
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.issues import Issue, Severity
-from searchingtih.core.models import SPLIT_DTYPE, Dataset
+from searchingtih.core.models import COORD_COLUMNS, SPLIT_DTYPE, Dataset, empty_frame, percent
 from searchingtih.core.options import ValidationOptions
 
 #: ``progress(done, total)`` in units of box pairs compared.
@@ -48,7 +48,7 @@ FINDING_SCHEMA: dict[str, object] = {
     "class_id": "int64",
     "value": "float64",        # IoU for pair findings, NaN otherwise
 }
-_COORDS = ["x_center", "y_center", "width", "height"]
+_COORDS = list(COORD_COLUMNS)
 _BOX_KEYS = ["split", "file_id", "file", "line", "class_id"]
 #: When one box gets several pair findings, only the most specific one is kept.
 _PAIR_PRIORITY = {"duplicate_box": 0, "near_duplicate_box": 1}
@@ -124,10 +124,6 @@ def _finding_rows(boxes: pd.DataFrame, rows: np.ndarray, code: str, severity: Se
                                       dtype="Int32")
     frame["value"] = value if value is not None else np.nan
     return frame[list(FINDING_SCHEMA)]
-
-
-def _empty_findings() -> pd.DataFrame:
-    return pd.DataFrame({name: pd.Series(dtype=dtype) for name, dtype in FINDING_SCHEMA.items()})
 
 
 def _box_checks(boxes: pd.DataFrame, num_classes: int, options: ValidationOptions) -> _BoxChecks:
@@ -249,11 +245,11 @@ def _dataset_level(dataset: Dataset, valid: np.ndarray, dropped: np.ndarray) -> 
         empty = int((in_split & files["is_empty"]).sum())
         if empty:
             issues.append(Issue("background_images", Severity.INFO, split=split,
-                                params={"count": empty, "percent": round(100.0 * empty / total, 1)}))
+                                params={"count": empty, "percent": percent(empty, total)}))
         lost = int((in_split & is_dropped).sum())
         if lost:
             issues.append(Issue("images_dropped_in_training", Severity.ERROR, split=split,
-                                params={"count": lost, "percent": round(100.0 * lost / total, 1)}))
+                                params={"count": lost, "percent": percent(lost, total)}))
     return issues
 
 
@@ -279,7 +275,7 @@ def validate_dataset(dataset: Dataset, options: ValidationOptions | None = None,
     checks = _box_checks(boxes, dataset.num_classes, options)
     valid = checks.valid
     frames = _box_findings(boxes, checks) + _pair_findings(boxes, valid, options, progress, should_cancel)
-    findings = _dedupe(pd.concat(frames, ignore_index=True)) if frames else _empty_findings()
+    findings = _dedupe(pd.concat(frames, ignore_index=True)) if frames else empty_frame(FINDING_SCHEMA)
     findings = findings.astype(FINDING_SCHEMA).sort_values(["file_id", "line", "code"], kind="stable")
     dropped = _dropped_files(dataset, checks)
     issues = _skipped_pairwise(dataset, valid, options) + _dataset_level(dataset, valid, dropped)

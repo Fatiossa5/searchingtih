@@ -176,7 +176,7 @@ def test_consistency_rows_missing_and_flagged(main) -> None:
 
     v0 = _row(c, "valid", 0)  # train 4 (66.7 %), valid 0 → missing (not also flagged)
     assert (v0["train_count"], v0["split_count"]) == (4, 0)
-    assert v0["train_share"] == pytest.approx(200 / 3)
+    assert v0["train_pct"] == pytest.approx(200 / 3)
     assert v0["ratio"] == pytest.approx(0.0)
     assert bool(v0["missing"]) and not bool(v0["flagged"]) and not bool(v0["absent_in_train"])
 
@@ -192,7 +192,7 @@ def test_consistency_rows_missing_and_flagged(main) -> None:
     t1 = _row(c, "test", 1)  # train 2, test 0 → missing
     assert bool(t1["missing"]) and not bool(t1["flagged"])
     t2 = _row(c, "test", 2)  # not in train → absent_in_train
-    assert t2["split_share"] == pytest.approx(100.0)
+    assert t2["split_pct"] == pytest.approx(100.0)
     assert not bool(t2["missing"]) and bool(t2["absent_in_train"]) and not bool(t2["flagged"])
 
 
@@ -499,7 +499,7 @@ def test_rare_class_absent_in_train_always_reported(make_dataset) -> None:
     valid["rare"] = [B(1)]
     _, result = _analyze(make_dataset, {"train": train, "valid": valid}, classes=["a", "b"])
     row = _row(result.consistency, "valid", 1)
-    assert bool(row["absent_in_train"]) and row["split_share"] < 1.0
+    assert bool(row["absent_in_train"]) and row["split_pct"] < 1.0
 
 
 def test_split_test_significance_needs_p_and_js(make_dataset) -> None:

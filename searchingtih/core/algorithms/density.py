@@ -8,17 +8,24 @@ import numpy as np
 import pandas as pd
 from sklearn.cluster import DBSCAN, HDBSCAN
 
-from searchingtih.core.algorithms.base import Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows
+from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
+                                               sampled_from)
 from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
 
-MAX_SAMPLES = 20_000
 MIN_POINTS = 20
+#: Smallest cluster size regardless of the percentage parameter.
+MIN_CLUSTER_FLOOR = 5
 
 
 @register
 class CenterDensity(Algorithm):
-    """Finds regions of the image where object centers concentrate."""
+    """Finds regions of the image where object centers concentrate.
+
+    Tables: ``clusters`` (``cluster``, ``n``, ``share_pct``, ``x_center``, ``y_center``, ``x_spread``,
+    ``y_spread``, ``top_class``, ``top_class_pct``), largest first.
+    Summary: ``noise_pct`` (centers in no cluster), ``min_cluster_size``.
+    """
 
     id = "density"
     order = 20
@@ -32,9 +39,9 @@ class CenterDensity(Algorithm):
         boxes = context.valid_boxes()
         if len(boxes) < MIN_POINTS:
             raise SearchingtihError("not_enough_data", needed=MIN_POINTS, available=len(boxes))
-        rows = sample_rows(len(boxes), MAX_SAMPLES, context.rng())
+        rows = sample_rows(len(boxes), context.limits.density_samples, context.rng())
         points = boxes[["x_center", "y_center"]].to_numpy()[rows]
-        min_size = max(5, int(round(len(points) * params["min_cluster_pct"] / 100.0)))
+        min_size = max(MIN_CLUSTER_FLOOR, int(round(len(points) * params["min_cluster_pct"] / 100.0)))
         if params["method"] == "hdbscan":
             labels = HDBSCAN(min_cluster_size=min_size, copy=True).fit_predict(points)
         else:
@@ -56,6 +63,6 @@ class CenterDensity(Algorithm):
         table = table.sort_values("n", ascending=False, kind="stable").reset_index(drop=True)
         return AlgorithmResult(
             self.id, params, n_findings=len(table), tables={"clusters": table},
-            summary={"noise_pct": float(100.0 * (labels == -1).mean()), "min_cluster_size": float(min_size)},
-            sampled_from=len(boxes) if len(rows) < len(boxes) else None, n_used=len(points),
+            summary={"noise_pct": float(100.0 * (labels == -1).mean()), "min_cluster_size": min_size},
+            sampled_from=sampled_from(len(boxes), len(points)), n_used=len(points),
         )

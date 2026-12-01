@@ -315,7 +315,8 @@ def test_background_images_per_split(make_dataset: Callable[..., Path]) -> None:
         "test": {"h": [BOX]},
     })
     bg = {i.split: i.params for i in _issues(res, "background_images")}
-    assert bg == {"train": {"count": 2, "percent": 50.0}, "valid": {"count": 1, "percent": 33.3}}
+    assert bg["train"] == {"count": 2, "percent": 50.0}
+    assert bg["valid"]["count"] == 1 and bg["valid"]["percent"] == pytest.approx(100 / 3)
     assert all(i.severity is Severity.INFO for i in _issues(res, "background_images"))
 
 

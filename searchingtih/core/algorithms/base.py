@@ -10,16 +10,16 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.models import Dataset
-from searchingtih.core.options import GeometryOptions
+from searchingtih.core.options import AlgorithmLimits, GeometryOptions
 from searchingtih.core.validation import ValidationResult
 
 
@@ -37,7 +37,7 @@ class ParamSpec:
     """
 
     name: str
-    kind: str
+    kind: Literal["int", "float", "choice"]
     default: Any
     minimum: float | None = None
     maximum: float | None = None
@@ -78,6 +78,7 @@ class AlgorithmContext:
         dataset: Loaded dataset.
         validation: Validation result; algorithms use only valid boxes.
         geometry: Resolution settings (pixel sizes use the training scale).
+        limits: Sampling caps (performance settings).
         seed: Random seed for reproducible sampling and models.
         should_cancel: Optional cancellation check for long loops.
     """
@@ -85,6 +86,7 @@ class AlgorithmContext:
     dataset: Dataset
     validation: ValidationResult
     geometry: GeometryOptions = field(default_factory=GeometryOptions)
+    limits: AlgorithmLimits = field(default_factory=AlgorithmLimits)
     seed: int = 0
     should_cancel: Callable[[], bool] | None = None
 
@@ -106,7 +108,7 @@ class AlgorithmContext:
             raise SearchingtihError("cancelled")
 
 
-@dataclass
+@dataclass(frozen=True)
 class AlgorithmResult:
     """Outcome of one algorithm run.
 
@@ -128,7 +130,7 @@ class AlgorithmResult:
     params: dict[str, Any] = field(default_factory=dict)
     n_findings: int = 0
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
-    summary: dict[str, float] = field(default_factory=dict)
+    summary: dict[str, float | int] = field(default_factory=dict)
     sampled_from: int | None = None
     n_used: int = 0
     duration_s: float = 0.0
@@ -180,3 +182,28 @@ def sample_rows(n_rows: int, limit: int, rng: np.random.Generator) -> np.ndarray
     if n_rows <= limit:
         return np.arange(n_rows)
     return np.sort(rng.choice(n_rows, size=limit, replace=False))
+
+
+def sampled_from(n_total: int, n_used: int) -> int | None:
+    """Value for :attr:`AlgorithmResult.sampled_from`: the population size if a sample was used."""
+    return n_total if n_used < n_total else None
+
+
+def largest_class_size(boxes: pd.DataFrame) -> int:
+    """Number of boxes of the most frequent class (0 without boxes)."""
+    return int(boxes["class_id"].value_counts().max()) if len(boxes) else 0
+
+
+def iter_class_samples(context: AlgorithmContext, boxes: pd.DataFrame, min_size: int, limit: int
+                       ) -> Iterator[tuple[int, np.ndarray, bool]]:
+    """Yield ``(class_id, row positions, was_sampled)`` for classes with at least ``min_size`` boxes.
+
+    Checks for cancellation before each class; at most ``limit`` rows per class (random, seeded).
+    """
+    rng = context.rng()
+    for class_id, positions in boxes.groupby("class_id").indices.items():
+        context.check_cancel()
+        if len(positions) < min_size:
+            continue
+        rows = positions[sample_rows(len(positions), limit, rng)]
+        yield int(class_id), rows, len(rows) < len(positions)

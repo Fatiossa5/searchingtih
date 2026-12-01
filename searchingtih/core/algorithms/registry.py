@@ -6,6 +6,7 @@ Adding an algorithm = one new module defining an :class:`Algorithm` subclass dec
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import logging
 import time
@@ -96,8 +97,7 @@ def run_algorithms(algorithm_ids: Sequence[str], context: AlgorithmContext,
                 logger.exception("Algorithm %s failed", algorithm.id)
                 result = AlgorithmResult(algorithm.id, resolved, error="algorithm_failed",
                                          error_params={"name": algorithm.id, "reason": type(exc).__name__})
-        result.duration_s = time.perf_counter() - start
-        results.append(result)
+        results.append(dataclasses.replace(result, duration_s=time.perf_counter() - start))
     if progress is not None:
         progress(len(plan), len(plan), "")
     return results

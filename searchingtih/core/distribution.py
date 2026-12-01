@@ -36,13 +36,21 @@ from scipy import sparse
 from scipy.spatial.distance import jensenshannon
 from scipy.stats import chi2_contingency
 
-from searchingtih.core.models import Dataset
+from searchingtih.core.models import TOTAL, TRAIN, Dataset, empty_frame
 from searchingtih.core.options import DistributionOptions
 from searchingtih.core.validation import ValidationResult
 
-#: Column holding the sum over all splits in class tables.
-TOTAL = "all"
-TRAIN = "train"
+__all__ = ["CONSISTENCY_SCHEMA", "TOTAL", "DistributionResult", "ImbalanceStat", "SplitTest", "analyze_distribution"]
+
+#: Schema of :attr:`DistributionResult.consistency`. ``*_pct`` are percentages of the split's
+#: objects (0–100); ``ratio`` = split_pct / train_pct (``inf`` when the class is absent in train);
+#: ``diff_pp`` = split_pct − train_pct in percentage points; ``expected_count`` = train_pct × split
+#: objects / 100.
+CONSISTENCY_SCHEMA: dict[str, object] = {
+    "class_id": "int64", "split": "string", "train_count": "int64", "split_count": "int64",
+    "expected_count": "float64", "train_pct": "float64", "split_pct": "float64", "ratio": "float64",
+    "diff_pp": "float64", "missing": "bool", "absent_in_train": "bool", "flagged": "bool",
+}
 
 
 @dataclass(frozen=True)
@@ -81,7 +89,7 @@ class DistributionResult:
         class_boxes: Objects per class (rows = class id) and split (+ :data:`TOTAL` column).
         class_images: Images containing each class, same layout as ``class_boxes``.
         imbalance: Imbalance per split and for :data:`TOTAL`; ``None`` if no objects.
-        consistency: One row per (class, evaluation split) — see module docstring.
+        consistency: One row per (class, evaluation split), schema :data:`CONSISTENCY_SCHEMA`.
         split_tests: Statistical tests per evaluation split (absent if not computable).
         boxes_per_image: Per split: ``mean``, ``median``, ``std``, ``min``, ``p95``, ``max``.
         boxes_per_image_hist: Number of images (columns = splits) with N objects (index).
@@ -121,27 +129,26 @@ def _imbalance(counts: pd.Series) -> ImbalanceStat | None:
                          float(present[max_id] / present[min_id]), int((counts == 0).sum()))
 
 
-def _shares(counts: pd.Series) -> pd.Series:
+def _percentages(counts: pd.Series) -> pd.Series:
+    """Each value as a percentage of the column total (all zeros if the total is zero)."""
     total = counts.sum()
     return counts * 100.0 / total if total > 0 else counts.astype(float) * 0.0
 
 
 def _consistency(class_boxes: pd.DataFrame, eval_splits: list[str], options: DistributionOptions) -> pd.DataFrame:
     """Per-class share comparison of each evaluation split against train."""
-    columns = ["class_id", "split", "train_count", "split_count", "expected_count", "train_share",
-               "split_share", "ratio", "diff_pp", "missing", "absent_in_train", "flagged"]
     if TRAIN not in class_boxes.columns or not eval_splits:
-        return pd.DataFrame(columns=columns)
+        return empty_frame(CONSISTENCY_SCHEMA)
     train = class_boxes[TRAIN]
-    train_share = _shares(train)
+    train_pct = _percentages(train)
     frames = []
     for split in eval_splits:
         other = class_boxes[split]
-        split_share = _shares(other)
+        split_pct = _percentages(other)
         with np.errstate(divide="ignore", invalid="ignore"):
-            ratio = np.where(train_share > 0, split_share / train_share, np.inf)
-        diff = split_share - train_share
-        expected = train_share * other.sum() / 100.0
+            ratio = np.where(train_pct > 0, split_pct / train_pct, np.inf)
+        diff = split_pct - train_pct
+        expected = train_pct * other.sum() / 100.0
         missing = (other == 0) & (train > 0)
         absent = (train == 0) & (other > 0)
         outside = (ratio > options.consistency_ratio) | (ratio < 1.0 / options.consistency_ratio)
@@ -150,12 +157,12 @@ def _consistency(class_boxes: pd.DataFrame, eval_splits: list[str], options: Dis
         frame = pd.DataFrame({
             "class_id": class_boxes.index, "split": split, "train_count": train.to_numpy(),
             "split_count": other.to_numpy(), "expected_count": expected.to_numpy(),
-            "train_share": train_share.to_numpy(), "split_share": split_share.to_numpy(),
+            "train_pct": train_pct.to_numpy(), "split_pct": split_pct.to_numpy(),
             "ratio": ratio, "diff_pp": diff.to_numpy(), "missing": missing.to_numpy(),
             "absent_in_train": absent.to_numpy(), "flagged": flagged,
         })
         frames.append(frame[(frame["train_count"] > 0) | (frame["split_count"] > 0)])
-    return pd.concat(frames, ignore_index=True)[columns]
+    return pd.concat(frames, ignore_index=True)[list(CONSISTENCY_SCHEMA)].astype(CONSISTENCY_SCHEMA)
 
 
 def _shift_level(js: float, options: DistributionOptions) -> str:

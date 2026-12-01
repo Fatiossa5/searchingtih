@@ -96,5 +96,13 @@
   "param.perplexity": "Perplexity",
   "param.max_components": "En fazla bileşen",
   "param.min_boxes": "Sınıf başına en az kutu",
-  "param.min_weight_pct": "En küçük mod payı (%)"
+  "param.min_weight_pct": "En küçük mod payı (%)",
+  "error.config_unreadable": "Ayar dosyası okunamadı: {path}",
+  "stage.load": "Etiketler okunuyor",
+  "stage.validate": "Etiketler doğrulanıyor",
+  "stage.distribution": "Dağılımlar hesaplanıyor",
+  "stage.geometry": "Konum ve boyutlar analiz ediliyor",
+  "stage.leakage": "Veri sızıntısı aranıyor",
+  "stage.algorithms": "Algoritmalar çalışıyor",
+  "stage.advise": "Öneriler hazırlanıyor"
 }

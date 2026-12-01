@@ -96,5 +96,13 @@
   "param.perplexity": "Perplexity",
   "param.max_components": "Max components",
   "param.min_boxes": "Min boxes per class",
-  "param.min_weight_pct": "Smallest mode share (%)"
+  "param.min_weight_pct": "Smallest mode share (%)",
+  "error.config_unreadable": "The settings file could not be read: {path}",
+  "stage.load": "Reading labels",
+  "stage.validate": "Validating labels",
+  "stage.distribution": "Computing distributions",
+  "stage.geometry": "Analysing positions and sizes",
+  "stage.leakage": "Looking for data leakage",
+  "stage.algorithms": "Running algorithms",
+  "stage.advise": "Preparing recommendations"
 }

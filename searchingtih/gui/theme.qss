@@ -9,11 +9,13 @@ QLabel#sectionTitle { color: #c9ced4; font-size: 15px; font-weight: 600; }
 QLabel#muted { color: #8b939c; font-size: 12px; }
 QFrame#panel { background: #0f1216; border: 1px solid #1b1f25; border-radius: 10px; }
 QFrame#card { background: #0b0e11; border: 1px solid #22272e; border-radius: 10px; }
+QFrame#card:hover { border-color: #2a7d8c; background: #0c1215; }
 QLabel#cardLabel { color: #8b939c; font-size: 12px; }
 QLabel#cardValue { color: #f2f4f6; font-size: 26px; font-weight: 650; }
 
 QPushButton { background: #14181d; border: 1px solid #262c33; border-radius: 6px; padding: 7px 14px; }
 QPushButton:hover { border-color: #3bc4db; }
+QPushButton:pressed { background: #0f1a1e; }
 QPushButton:disabled { color: #59616a; border-color: #1b1f25; }
 QPushButton#primary { background: #3bc4db; color: #041014; border: none; font-weight: 600; padding: 10px 14px; }
 QPushButton#primary:hover { background: #58d0e3; }
@@ -24,6 +26,7 @@ QPushButton#navButton:hover { color: #ffffff; background: #10141a; }
 QPushButton#navButton:checked { color: #3bc4db; border-left: 3px solid #3bc4db; background: #0f1a1e; }
 
 QFrame#algoCard { background: #0b0e11; border: 1px solid #262c33; border-radius: 10px; }
+QFrame#algoCard:hover { border-color: #2a7d8c; background: #0d1418; }
 QFrame#algoCard[selected="true"] { border: 1px solid #3bc4db; background: #0c1a1e; }
 QFrame#algoCard[available="false"] { border-style: dashed; }
 QCheckBox { spacing: 8px; font-weight: 600; }

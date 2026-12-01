@@ -19,9 +19,11 @@ from searchingtih.gui.persistence import restore_state, save_state  # noqa: E402
 from searchingtih.gui.state import AppState  # noqa: E402
 
 
+_APP = QApplication.instance() or QApplication([])   # kept alive for the whole module
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> QSettings:
-    QApplication.instance() or QApplication([])
     return QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
 
 

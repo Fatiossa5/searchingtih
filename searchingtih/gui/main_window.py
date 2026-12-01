@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
+                               QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 from searchingtih.core.errors import SearchingtihError
@@ -24,6 +24,7 @@ from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, Valid
 from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState
+from searchingtih.gui.widgets.animation import SmoothProgress, fade_in
 from searchingtih.gui.widgets.wheel_guard import install_wheel_guard
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
@@ -193,7 +194,7 @@ class MainWindow(QMainWindow):
         self.status_text = QLabel(self.t("gui.status.ready"))
         self.status_text.setMinimumWidth(320)
         self.status_text.setMaximumWidth(620)
-        self.progress = QProgressBar()
+        self.progress = SmoothProgress()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
         self.percent = QLabel("")
@@ -208,8 +209,11 @@ class MainWindow(QMainWindow):
         return bar
 
     def _go(self, index: int) -> None:
+        changed = index != self.pages.currentIndex()
         self._page_index = index
         self.pages.setCurrentIndex(index)
+        if changed and self.isVisible():
+            fade_in(self.pages.currentWidget())
         button = self.nav_group.button(index)
         if button is not None:
             button.setChecked(True)
@@ -247,7 +251,7 @@ class MainWindow(QMainWindow):
             return
         entry.status, entry.error = "running", ""
         self.state.notify_entry_changed()
-        self.progress.setValue(0)
+        self.progress.reset_to(0)
         self._set_running(True)
         self._running_entry = entry
         self.runner.start(entry.path, self.state.config)
@@ -258,13 +262,13 @@ class MainWindow(QMainWindow):
         if detail:
             text += f" — {self.t(f'algo.{detail}.name')}"
         self._status(self.t("gui.status.stage_running", stage=text))
-        self.progress.setValue(int(fraction * 100))
+        self.progress.animate_to(int(fraction * 100))
         self.percent.setText(self.t("gui.status.percent", value=int(fraction * 100)))
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
         entry.status, entry.result = "done", result
-        self.progress.setValue(100)
+        self.progress.reset_to(100)
         self.percent.setText("")
         self._status(self.t("gui.status.finished", count=len(result.recommendations), errors=result.n_errors))
         self._set_running(False)
@@ -274,7 +278,7 @@ class MainWindow(QMainWindow):
         entry = self._running_entry
         entry.status = "pending" if key == "error.cancelled" else "failed"
         entry.error = self.t(key, **params)
-        self.progress.setValue(0)
+        self.progress.reset_to(0)
         self.percent.setText("")
         self._status(entry.error)
         self._set_running(False)

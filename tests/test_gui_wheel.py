@@ -15,6 +15,9 @@ from PySide6.QtWidgets import QApplication, QComboBox, QScrollArea, QSpinBox, QV
 
 from searchingtih.gui.widgets.wheel_guard import install_wheel_guard  # noqa: E402
 
+# One QApplication for the whole module: a local one is destroyed when the test returns and breaks later tests.
+_APP = QApplication.instance() or QApplication([])
+
 
 def _wheel(widget: QWidget) -> None:
     event = QWheelEvent(QPointF(5, 5), QPointF(widget.mapToGlobal(QPoint(5, 5))), QPoint(0, 0), QPoint(0, -120),
@@ -23,7 +26,7 @@ def _wheel(widget: QWidget) -> None:
 
 
 def test_wheel_scrolls_page_not_value() -> None:
-    app = QApplication.instance() or QApplication([])
+    app = _APP
     install_wheel_guard(app)
     install_wheel_guard(app)                       # idempotent
     page = QWidget()
@@ -52,3 +55,21 @@ def test_wheel_scrolls_page_not_value() -> None:
     _wheel(spin)
     assert spin.value() != 5
     area.close()
+
+
+def test_animations_finish_and_clean_up() -> None:
+    import time
+
+    from searchingtih.gui.widgets.animation import DURATION_MS, SmoothProgress, fade_in
+    app = _APP
+    page, bar = QWidget(), SmoothProgress()
+    page.show()
+    fade_in(page)
+    bar.animate_to(60)
+    deadline = time.time() + DURATION_MS / 1000 + 2
+    while time.time() < deadline and (page.graphicsEffect() is not None or bar.value() != 60):
+        app.processEvents()
+    assert page.graphicsEffect() is None and bar.value() == 60
+    bar.animate_to(10)                              # a new run jumps back immediately
+    assert bar.value() == 10
+    page.close()

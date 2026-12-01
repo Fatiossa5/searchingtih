@@ -165,6 +165,10 @@ class GeometryOptions:
         heatmap_bins: Grid size of the center heatmaps.
         position_bias_pct: A class is position-biased when at least this share of its boxes lies
             in one half (top/bottom/left/right) of the image.
+        half_dead_zone: Centers within this normalized distance of the middle line count for
+            neither half (centered objects must not look "bottom/right biased").
+        train_imgsz: Training image size (Ultralytics ``imgsz``); images are scaled by
+            ``train_imgsz / max(W, H)``, which changes object pixel sizes during training.
         min_boxes_for_bias: Classes with fewer valid boxes are never flagged as position-biased
             (too little evidence).
     """
@@ -179,6 +183,8 @@ class GeometryOptions:
     heatmap_bins: int = 20
     position_bias_pct: float = 80.0
     min_boxes_for_bias: int = 20
+    half_dead_zone: float = 0.02
+    train_imgsz: int = 640
 
     def __post_init__(self) -> None:
         for name in ("image_width", "image_height"):
@@ -195,6 +201,15 @@ class GeometryOptions:
         _check_int(self, "heatmap_bins", 2, 200)
         _check_float(self, "position_bias_pct", 50.0, 100.0, min_inclusive=False)
         _check_int(self, "min_boxes_for_bias", 1)
+        _check_float(self, "half_dead_zone", 0.0, 0.25)
+        _check_int(self, "train_imgsz", 32, 10_000)
+
+    @property
+    def train_resolution(self) -> tuple[float, float]:
+        """Effective object scale during training: ``(W, H) · train_imgsz / max(W, H)``."""
+        width, height, _ = self.resolution
+        scale = self.train_imgsz / max(width, height)
+        return width * scale, height * scale
 
     @property
     def resolution(self) -> tuple[int, int, bool]:

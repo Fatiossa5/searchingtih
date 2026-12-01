@@ -19,6 +19,9 @@ from searchingtih.core.errors import SearchingtihError
 MAX_ITERATIONS = 300
 #: IoU above which a box counts as 'covered' by an anchor in the recall summary.
 RECALL_IOU = 0.5
+#: Ultralytics autoanchor ratio threshold (``anchor_t``): a box is matchable by an anchor when
+#: width and height ratios are within this factor.
+ANCHOR_T = 4.0
 #: Sizes are compared after rounding to this many pixel decimals when counting distinct sizes.
 _DISTINCT_DECIMALS = 3
 
@@ -71,7 +74,10 @@ class KMeansAnchors(Algorithm):
 
     Tables: ``anchors`` (``cluster``, ``width_px``, ``height_px``, ``share_pct``) sorted by area.
     Summary: ``mean_iou`` (mean best IoU of boxes to anchors), ``recall_iou`` (share of boxes whose
-    best IoU exceeds :data:`RECALL_IOU`).
+    best IoU exceeds :data:`RECALL_IOU`), ``bpr`` (Ultralytics "best possible recall": share of boxes
+    whose best width/height ratio to an anchor is within :data:`ANCHOR_T`; directly comparable
+    with the autoanchor check of YOLOv5-style trainers). For three detection heads, anchors are
+    used in groups of k/3 from small (P3) to large (P5).
     """
 
     id = "kmeans"
@@ -89,6 +95,9 @@ class KMeansAnchors(Algorithm):
         sizes = sizes_all[rows]
         centroids, assignment = iou_kmeans(sizes, k, context.rng())
         best_iou = wh_iou(sizes, centroids).max(axis=1)
+        ratio = sizes[:, None, :] / centroids[None, :, :]
+        worst_side = np.minimum(ratio, 1.0 / ratio).min(axis=2)  # min over w and h
+        bpr = float((worst_side.max(axis=1) > 1.0 / ANCHOR_T).mean())
         counts = np.bincount(assignment, minlength=k)
         table = pd.DataFrame({
             "cluster": np.arange(k), "width_px": centroids[:, 0], "height_px": centroids[:, 1],
@@ -96,6 +105,7 @@ class KMeansAnchors(Algorithm):
         })
         return AlgorithmResult(
             self.id, params, n_findings=k, tables={"anchors": table},
-            summary={"mean_iou": float(best_iou.mean()), "recall_iou": float((best_iou > RECALL_IOU).mean())},
+            summary={"mean_iou": float(best_iou.mean()), "recall_iou": float((best_iou > RECALL_IOU).mean()),
+                     "bpr": bpr},
             sampled_from=sampled_from(len(sizes_all), len(sizes)), n_used=len(sizes),
         )

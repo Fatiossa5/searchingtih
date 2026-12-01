@@ -104,5 +104,8 @@
   "stage.geometry": "Analysing positions and sizes",
   "stage.leakage": "Looking for data leakage",
   "stage.algorithms": "Running algorithms",
-  "stage.advise": "Preparing recommendations"
+  "stage.advise": "Preparing recommendations",
+  "error.no_variation": "All images have identical label features; a 2-D map cannot be computed.",
+  "param.valley_ratio_max": "Max valley ratio (for separation)",
+  "param.ashman_d_min": "Min Ashman D (for separation)"
 }

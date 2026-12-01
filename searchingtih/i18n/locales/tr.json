@@ -104,5 +104,8 @@
   "stage.geometry": "Konum ve boyutlar analiz ediliyor",
   "stage.leakage": "Veri sızıntısı aranıyor",
   "stage.algorithms": "Algoritmalar çalışıyor",
-  "stage.advise": "Öneriler hazırlanıyor"
+  "stage.advise": "Öneriler hazırlanıyor",
+  "error.no_variation": "Tüm görseller aynı etiket özelliklerine sahip; 2B harita çıkarılamaz.",
+  "param.valley_ratio_max": "En büyük vadi oranı (ayrım için)",
+  "param.ashman_d_min": "En küçük Ashman D (ayrım için)"
 }

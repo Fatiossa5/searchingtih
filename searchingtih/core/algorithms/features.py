@@ -59,7 +59,9 @@ def image_features(dataset_files: pd.DataFrame, boxes: pd.DataFrame) -> tuple[np
 
     Returns:
         ``(matrix, index_frame)`` where ``index_frame`` has ``file_id``, ``split``, ``file`` and
-        ``dominant_class`` (``-1`` for background) aligned with the matrix rows.
+        ``dominant_class`` (most frequent class over all classes, ties → smallest id, ``-1`` for
+        images without valid boxes — including images whose boxes are all invalid) aligned with
+        the matrix rows.
     """
     files = dataset_files[["file_id", "split", "file"]].reset_index(drop=True).copy()
     files["split"] = files["split"].astype(str)
@@ -86,7 +88,17 @@ def image_features(dataset_files: pd.DataFrame, boxes: pd.DataFrame) -> tuple[np
     background = (n_boxes == 0).astype(float)
     matrix = np.column_stack([shares, np.log1p(n_boxes), mean_area, np.sqrt(np.clip(var_area, 0, None)),
                               mean_x, mean_y, background])
-    classes_sorted = np.array(sorted(column_of), dtype=np.int64)
-    dominant = classes_sorted[counts.argmax(axis=1)] if len(column_of) else np.full(n_images, -1)
-    files["dominant_class"] = np.where(n_boxes > 0, dominant, -1)
+    files["dominant_class"] = _dominant_classes(rows, boxes["class_id"].to_numpy(), n_images)
     return matrix, files
+
+
+def _dominant_classes(rows: np.ndarray, classes: np.ndarray, n_images: int) -> np.ndarray:
+    """Most frequent class per image over *all* classes (ties → smallest id; -1 without boxes)."""
+    dominant = np.full(n_images, -1, dtype=np.int64)
+    if not len(rows):
+        return dominant
+    counts = pd.DataFrame({"row": rows, "class_id": classes}).value_counts().reset_index(name="n")
+    counts = counts.sort_values(["row", "n", "class_id"], ascending=[True, False, True], kind="stable")
+    first = counts.drop_duplicates("row")
+    dominant[first["row"].to_numpy()] = first["class_id"].to_numpy()
+    return dominant

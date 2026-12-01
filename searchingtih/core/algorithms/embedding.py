@@ -10,6 +10,7 @@ saw during training.
 from __future__ import annotations
 
 from abc import abstractmethod
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -30,15 +31,37 @@ POINT_COLUMNS: tuple[str, ...] = ("split", "file", "dominant_class", "x", "y")
 OOD_COLUMNS: tuple[str, ...] = ("split", "file", "distance", "threshold")
 
 
-def _ood(matrix: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random.Generator,
-         max_train: int, max_listed: int) -> pd.DataFrame:
-    """Evaluation images far from every training image (nearest-neighbour distance test)."""
+@dataclass(frozen=True)
+class _OODOutcome:
+    """Result of the out-of-distribution test."""
+
+    table: pd.DataFrame      # farthest first, truncated to max_listed
+    n_far: int               # all far images (before truncation)
+    threshold: float         # NaN when the test could not run
+    tested: bool             # False without at least 2 training and 1 evaluation image
+
+
+def _empty_ood() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype="float64" if c in ("distance", "threshold") else "object")
+                         for c in OOD_COLUMNS})
+
+
+def _ood(raw: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random.Generator,
+         max_train: int, max_listed: int) -> _OODOutcome:
+    """Evaluation images far from every training image (nearest-neighbour distance test).
+
+    Features are scaled with **training** statistics only, so a shifted evaluation split cannot
+    hide its own shift by changing the scale.
+    """
     is_train = (index["split"] == TRAIN).to_numpy()
     if is_train.sum() < 2 or is_train.all():
-        return pd.DataFrame({c: pd.Series(dtype="float64" if c in ("distance", "threshold") else "object")
-                             for c in OOD_COLUMNS})
+        return _OODOutcome(_empty_ood(), 0, float("nan"), False)
     train_rows = np.flatnonzero(is_train)
     train_rows = train_rows[sample_rows(len(train_rows), max_train, rng)]
+    mean = raw[train_rows].mean(axis=0)
+    std = raw[train_rows].std(axis=0)
+    std[std == 0] = 1.0
+    matrix = (raw - mean) / std
     model = NearestNeighbors(n_neighbors=2).fit(matrix[train_rows])
     train_distance = model.kneighbors(matrix[train_rows])[0][:, 1]  # skip the point itself
     threshold = float(np.percentile(train_distance, percentile))
@@ -48,15 +71,18 @@ def _ood(matrix: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.ran
     table = index.iloc[eval_rows[far]][["split", "file"]].reset_index(drop=True)
     table["distance"] = distance[far]
     table["threshold"] = threshold
-    return table.sort_values("distance", ascending=False, kind="stable").head(max_listed).reset_index(drop=True)
+    table = table.sort_values("distance", ascending=False, kind="stable").head(max_listed).reset_index(drop=True)
+    return _OODOutcome(table, int(far.sum()), threshold, True)
 
 
 class _Embedding(Algorithm):
     """Shared pipeline of the image-map algorithms; subclasses implement :meth:`embed`.
 
     Tables: ``points`` (:data:`POINT_COLUMNS`, one row per embedded image) and
-    ``out_of_distribution`` (:data:`OOD_COLUMNS`, farthest first). ``n_findings`` = evaluation
-    images unlike any training image. Summary: ``ood_threshold``.
+    ``out_of_distribution`` (:data:`OOD_COLUMNS`, farthest first, at most ``limits.max_listed``).
+    ``n_findings`` = all evaluation images unlike any training image (before truncation).
+    Summary: ``ood_tested`` (1/0), ``ood_threshold`` (NaN if not tested), ``ood_expected``
+    (false positives expected by chance: evaluation images × (1 − percentile / 100)).
     """
 
     #: Name of the :class:`~searchingtih.core.options.AlgorithmLimits` field capping the sample.
@@ -67,7 +93,7 @@ class _Embedding(Algorithm):
         """Project standardized image features.
 
         Args:
-            matrix: ``(N, F)`` standardized features.
+            matrix: ``(N, F)`` standardized features with some variation (never all-identical rows).
             params: Validated parameters.
             seed: Random seed.
 
@@ -77,21 +103,27 @@ class _Embedding(Algorithm):
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
         boxes = context.valid_boxes()
-        matrix, index = image_features(context.dataset.files, boxes)
+        raw, index = image_features(context.dataset.files, boxes)
         if len(index) < MIN_IMAGES:
             raise SearchingtihError("not_enough_data", needed=MIN_IMAGES, available=len(index))
-        matrix = standardize(matrix)
         rng = context.rng()
         limits = context.limits
-        ood = _ood(matrix, index, params["ood_percentile"], rng, limits.ood_train_samples, limits.max_listed)
+        ood = _ood(raw, index, params["ood_percentile"], rng, limits.ood_train_samples, limits.max_listed)
         context.check_cancel()
         rows = sample_rows(len(index), getattr(limits, self.limit_field), rng)
-        coords = self.embed(matrix[rows], params, context.seed)
+        matrix = standardize(raw)[rows]
+        # All-identical rows crash sklearn's Barnes-Hut t-SNE natively (stack overflow) and make
+        # PCA/UMAP meaningless, so they are rejected before embedding.
+        if np.ptp(matrix, axis=0).max(initial=0.0) == 0.0:
+            raise SearchingtihError("no_variation")
+        coords = self.embed(matrix, params, context.seed)
         points = index.iloc[rows][["split", "file", "dominant_class"]].reset_index(drop=True)
         points["x"], points["y"] = coords[:, 0], coords[:, 1]
+        n_eval = int((index["split"] != TRAIN).sum())
         return AlgorithmResult(
-            self.id, params, n_findings=len(ood), tables={"points": points, "out_of_distribution": ood},
-            summary={"ood_threshold": float(ood["threshold"].iloc[0]) if len(ood) else float("nan")},
+            self.id, params, n_findings=ood.n_far, tables={"points": points, "out_of_distribution": ood.table},
+            summary={"ood_tested": int(ood.tested), "ood_threshold": ood.threshold,
+                     "ood_expected": n_eval * (1 - params["ood_percentile"] / 100.0) if ood.tested else 0.0},
             sampled_from=sampled_from(len(index), len(rows)), n_used=len(rows),
         )
 

@@ -67,8 +67,9 @@ class IsolationForestOutliers(Algorithm):
 class ClassLocalOutliers(Algorithm):
     """Boxes whose size/shape is unusual compared with other boxes of the same class.
 
-    Runs LOF separately per class on log width, log height and log aspect; classes with at most
-    ``n_neighbors`` boxes are skipped. Tables: ``outliers``, ``per_class`` (``class_id``, ``n``,
+    Runs LOF separately per class on log width, log height and log aspect. Identical boxes are
+    collapsed first (LOF scores explode on exact duplicates) and their score is copied back; classes
+    with at most ``n_neighbors`` distinct boxes are skipped. Tables: ``outliers``, ``per_class`` (``class_id``, ``n``,
     ``outliers``). Summary: ``classes_skipped``.
     """
 
@@ -88,10 +89,15 @@ class ClassLocalOutliers(Algorithm):
         sampled = False
         for class_id, rows, was_sampled in iter_class_samples(context, boxes, k + 1, context.limits.per_class_samples):
             features = standardize(box_shape_features(boxes.iloc[rows]))
+            unique, inverse = np.unique(features, axis=0, return_inverse=True)
+            if len(unique) <= k:
+                continue
             model = LocalOutlierFactor(n_neighbors=k, contamination=params["contamination_pct"] / 100.0)
-            flags = model.fit_predict(features) == -1
+            unique_flags = model.fit_predict(unique) == -1
+            inverse = inverse.reshape(-1)
+            flags = unique_flags[inverse]
             found_rows.append(rows[flags])
-            found_scores.append(-model.negative_outlier_factor_[flags])
+            found_scores.append(-model.negative_outlier_factor_[inverse][flags])
             per_class.append({"class_id": class_id, "n": len(rows), "outliers": int(flags.sum())})
             sampled |= was_sampled
         if not per_class:

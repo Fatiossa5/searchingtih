@@ -52,3 +52,6 @@ desktop.ini
 # --- Misc ---
 *.log
 .ipynb_checkpoints/
+
+# --- Local progress notes ---
+/ILERLEME.txt

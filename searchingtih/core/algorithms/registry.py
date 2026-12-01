@@ -85,7 +85,8 @@ def run_algorithms(algorithm_ids: Sequence[str], context: AlgorithmContext,
         start = time.perf_counter()
         if not is_available(algorithm):
             result = AlgorithmResult(algorithm.id, resolved, error="optional_dependency_missing",
-                                     error_params={"package": algorithm.requires})
+                                     error_params={"package": algorithm.requires,
+                                                   "pip_name": algorithm.pip_name or algorithm.requires})
         else:
             try:
                 result = algorithm.run(context, resolved)
@@ -96,7 +97,8 @@ def run_algorithms(algorithm_ids: Sequence[str], context: AlgorithmContext,
             except Exception as exc:  # noqa: BLE001 - one broken algorithm must not abort the analysis
                 logger.exception("Algorithm %s failed", algorithm.id)
                 result = AlgorithmResult(algorithm.id, resolved, error="algorithm_failed",
-                                         error_params={"name": algorithm.id, "reason": type(exc).__name__})
+                                         error_params={"algorithm_key": f"algo.{algorithm.id}.name",
+                                                       "reason": type(exc).__name__})
         results.append(dataclasses.replace(result, duration_s=time.perf_counter() - start))
     if progress is not None:
         progress(len(plan), len(plan), "")

@@ -84,8 +84,11 @@ def leakage(ctx: AdvisorContext) -> list[Recommendation]:
     for row in result.leakage.pairs.itertuples():
         if row.files == 0 or (row.level == "coarse" and not ctx.rules["leakage"]["report_coarse"]):
             continue
-        level_groups = groups[(groups["level"] == row.level) & groups["cross_split"] & (groups["split"] == row.b)]
-        files, total = truncated(level_groups["file"].astype(str).tolist(), limit)
+        level = groups[groups["level"] == row.level]
+        # Only groups that link this very pair: a member in split a and the listed files in split b.
+        linked = set(level.loc[level["split"] == row.a, "group_id"])
+        in_b = level[(level["split"] == row.b) & level["group_id"].isin(linked)]
+        files, total = truncated(in_b["file"].astype(str).tolist(), limit)
         exact = row.level == "exact"
         severity = Severity.ERROR if exact and row.high_confidence > 0 else Severity.WARNING
         recs.append(Recommendation("remove_leakage_exact" if exact else "review_leakage_coarse", "leakage", severity,

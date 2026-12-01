@@ -234,7 +234,7 @@ class TestRegistry:
         result = _run_one(basic_ctx, "umap")
         assert not result.ok
         assert result.error == "optional_dependency_missing"
-        assert result.error_params == {"package": "umap"}
+        assert result.error_params == {"package": "umap", "pip_name": "umap-learn"}
         assert result.tables == {}
 
     def test_crashing_algorithm_isolated(self, basic_ctx: AlgorithmContext, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -245,7 +245,7 @@ class TestRegistry:
         monkeypatch.setattr(get_algorithm("kmeans"), "run", boom)
         first, second = run_algorithms(["kmeans", "density"], basic_ctx)
         assert first.error == "algorithm_failed"
-        assert first.error_params == {"name": "kmeans", "reason": "RuntimeError"}
+        assert first.error_params == {"algorithm_key": "algo.kmeans.name", "reason": "RuntimeError"}
         assert second.ok and second.algorithm == "density"
 
     def test_domain_error_becomes_result(self, make_dataset: Callable[..., Path]) -> None:

@@ -167,6 +167,7 @@ class UMAPEmbedding(_Embedding):
     id = "umap"
     order = 70
     requires = "umap"
+    pip_name = "umap-learn"
     limit_field = "umap_samples"
     params = (ParamSpec("n_neighbors", "int", 15, 2, 200), _OOD_PARAM)
 

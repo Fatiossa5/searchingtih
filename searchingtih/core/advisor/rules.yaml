@@ -67,4 +67,8 @@ model:
     - {max_images: 1000000000, min: 50, max: 150}
   patience: 50
   few_images: 1000                # below this: stronger augmentation advice
-  many_objects_per_image: 50      # mean objects per image above this → raise max_det
+  many_objects_per_image: 50      # mean objects per image above this → note on crowded scenes
+  default_max_det: 300            # Ultralytics default; raised when an image holds more objects
+  augment:
+    position_bias: {translate: 0.2}           # Ultralytics default translate is 0.1
+    few_images: {degrees: 5.0, mixup: 0.1}    # defaults: degrees 0.0, mixup 0.0

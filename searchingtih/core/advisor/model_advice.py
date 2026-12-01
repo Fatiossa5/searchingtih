@@ -15,8 +15,6 @@ from searchingtih.core.advisor.rules_dataset import mean_boxes_per_image
 from searchingtih.core.models import TRAIN
 
 MODEL_SIZES: tuple[str, ...] = ("n", "s", "m", "l", "x")
-#: Ultralytics default ``max_det``.
-DEFAULT_MAX_DET = 300
 #: imgsz must be a multiple of the model stride.
 STRIDE = 32
 
@@ -107,24 +105,27 @@ def _choose_batch(size: str, imgsz: int, vram: float | None, rules: Mapping[str,
     return batch, None
 
 
-def _settings(result, n_images: int, rules: Mapping[str, Any], reasons: list[Reason]) -> dict[str, Any]:
+def _settings(result, n_images: int, all_rules: Mapping[str, Any], reasons: list[Reason]) -> dict[str, Any]:
+    """Non-default Ultralytics arguments with their reasons (values from ``rules.yaml``)."""
+    rules = all_rules["model"]
+    augment = rules["augment"]
     settings: dict[str, Any] = {}
     if bool(result.geometry.position["biased"].any()):
-        settings["translate"] = 0.2
-        reasons.append(Reason("aug_position_bias", {"translate": 0.2}))
+        settings.update(augment["position_bias"])
+        reasons.append(Reason("aug_position_bias", {"translate": augment["position_bias"]["translate"]}))
     if n_images < rules["few_images"]:
-        settings.update({"degrees": 5.0, "mixup": 0.1})
+        settings.update(augment["few_images"])
         reasons.append(Reason("aug_few_images", {"images": n_images}))
     stats = result.distribution.boxes_per_image
     if TRAIN in stats.index:
         peak = stats.at[TRAIN, "max"]
-        if not math.isnan(peak) and peak > DEFAULT_MAX_DET:
+        if not math.isnan(peak) and peak > rules["default_max_det"]:
             settings["max_det"] = int(math.ceil(peak / 100.0) * 100)
             reasons.append(Reason("max_det_crowded", {"max": int(peak), "max_det": settings["max_det"]}))
     if mean_boxes_per_image(result) > rules["many_objects_per_image"]:
         reasons.append(Reason("crowded_scenes", {"mean": mean_boxes_per_image(result)}))
     imbalance = result.distribution.imbalance.get(TRAIN)
-    if imbalance is not None and imbalance.ratio >= 3.0:
+    if imbalance is not None and imbalance.ratio >= all_rules["balance"]["warn_ratio"]:
         reasons.append(Reason("imbalance_sampling", {"ratio": imbalance.ratio}))
     return settings
 
@@ -155,7 +156,7 @@ def suggest_model(result, rules: Mapping[str, Any], options) -> ModelAdvice:
     epochs_row = _pick(model_rules["epochs_by_images"], "max_images", n_images)
     reasons.append(Reason("epochs_by_images", {"images": n_images, "min": epochs_row["min"], "max": epochs_row["max"],
                                                "patience": model_rules["patience"]}))
-    settings = _settings(result, n_images, model_rules, reasons)
+    settings = _settings(result, n_images, rules, reasons)
     family = options.model_family or model_rules["family"]
     return ModelAdvice(model=f"{family}{size}.pt", imgsz=imgsz, imgsz_alternatives=alternatives, batch=batch,
                        batch_range=batch_range, epochs=(int(epochs_row["min"]), int(epochs_row["max"])),

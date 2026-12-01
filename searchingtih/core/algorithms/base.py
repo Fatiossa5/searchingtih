@@ -156,6 +156,8 @@ class Algorithm(ABC):
     params: tuple[ParamSpec, ...] = ()
     #: Import name of an optional dependency (``None`` if only core dependencies are needed).
     requires: str | None = None
+    #: pip package name of that dependency (when it differs from the import name).
+    pip_name: str | None = None
     #: Display order in UIs.
     order: int = 100
 

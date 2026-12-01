@@ -189,7 +189,7 @@ def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
     for split in SPLIT_ORDER:
         if split not in raw:
             severity = Severity.INFO if split == "test" else Severity.WARNING
-            issues.append(Issue("missing_split", severity, split=split))
+            issues.append(Issue("missing_split", severity, split=split, params={"split": split}))
             continue
         labels_dir, images_dir = raw[split]
         skip = frozenset({images_dir}) if images_dir is not None and images_dir != labels_dir else frozenset()

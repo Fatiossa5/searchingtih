@@ -18,7 +18,7 @@ from searchingtih.core.algorithms import AlgorithmContext, AlgorithmResult, run_
 from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.distribution import DistributionResult, analyze_distribution
 from searchingtih.core.geometry import GeometryResult, analyze_geometry
-from searchingtih.core.issues import Issue
+from searchingtih.core.issues import Issue, Severity
 from searchingtih.core.leakage import LeakageResult, analyze_leakage
 from searchingtih.core.loader import load_dataset
 from searchingtih.core.models import Dataset
@@ -65,6 +65,11 @@ class AnalysisResult:
     timings: tuple[StageTiming, ...] = ()
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
     tool_version: str = __version__
+
+    @property
+    def n_errors(self) -> int:
+        """Number of error-level recommendations."""
+        return sum(1 for r in self.recommendations if r.severity is Severity.ERROR)
 
     @property
     def issues(self) -> list[Issue]:

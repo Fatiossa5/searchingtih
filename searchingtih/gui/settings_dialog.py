@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 from searchingtih.core.config import AnalysisConfig, load_config, save_config
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.i18n import SUPPORTED_LANGUAGES
+from searchingtih.report.render import check_output_path
 
 Translate = Callable[..., str]
 
@@ -19,9 +20,11 @@ Translate = Callable[..., str]
 class SettingsDialog(QDialog):
     """Edits a copy of the configuration; ``result_config``/``result_language`` hold the outcome."""
 
-    def __init__(self, config: AnalysisConfig, language: str, t: Translate, on_error: Callable, parent=None) -> None:
+    def __init__(self, config: AnalysisConfig, language: str, t: Translate, on_error: Callable, parent=None,
+                 dataset_roots: Sequence[Path] = ()) -> None:
         super().__init__(parent)
         self.t, self.on_error = t, on_error
+        self.dataset_roots = list(dataset_roots)   # settings files are never written into a dataset
         self.setWindowTitle(t("gui.settings.title"))
         self.setMinimumWidth(460)
         self.result_config, self.result_language = config, language
@@ -95,6 +98,7 @@ class SettingsDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, self.t("gui.settings.save"), "searchingtih.json", "JSON (*.json)")
         if path:
             try:
+                check_output_path(Path(path), self.dataset_roots)
                 save_config(self._collect(), Path(path))
             except (SearchingtihError, OSError) as exc:
                 self.on_error(exc if isinstance(exc, SearchingtihError) else ("gui.error.save_failed", {"path": path}))

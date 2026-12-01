@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import math
-import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,9 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.fileio import write_atomic
 from searchingtih.core.issues import Issue
+from searchingtih.core.models import TOTAL
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.i18n import Translator
 from searchingtih.report import charts
@@ -33,7 +35,7 @@ MAX_SAME_CODE = 3
 SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
 
 
-def _svg(fig) -> Markup:
+def svg_markup(fig) -> Markup:
     """Serialize a Figure as inline SVG (matplotlib escapes all text it writes)."""
     buffer = io.StringIO()
     with matplotlib.rc_context(_SVG_RC):
@@ -43,9 +45,14 @@ def _svg(fig) -> Markup:
     return Markup(svg[svg.find("<svg"):])
 
 
-def _fmt(value: Any, digits: int = 1) -> str:
+def fmt_p(value: float) -> str | float:
+    """p-values below 0.001 as ``"< 0.001"`` (never a misleading 0); others unchanged."""
+    return "< 0.001" if isinstance(value, float) and value < 0.001 else value
+
+
+def fmt_cell(value: Any, digits: int = 1) -> str:
     """Human-friendly number formatting for tables."""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
+    if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)):
         return "–"
     if isinstance(value, (bool, np.bool_)):
         return "✓" if value else ""
@@ -88,7 +95,7 @@ class _Builder:
         """Render-ready table: translated headers, formatted cells, truncation note."""
         shown = frame.head(limit)
         # Column-wise access keeps each column's dtype (iterrows would upcast ints to float).
-        cells = [[_fmt(v) for v in shown[c].tolist()] for c in columns]
+        cells = [[fmt_cell(v) for v in shown[c].tolist()] for c in columns]
         rows = [list(row) for row in zip(*cells)] if cells else []
         return {"headers": [self.t(h) for h in columns.values()], "rows": rows,
                 "more": max(0, len(frame) - limit)}
@@ -98,12 +105,12 @@ class _Builder:
         r = self.r
         return {
             "cards": [
-                (self.t("report.card.images"), _fmt(r.dataset.num_label_files)),
-                (self.t("report.card.objects"), _fmt(int(r.validation.valid_mask.sum()))),
-                (self.t("report.card.classes"), _fmt(r.dataset.num_classes)),
-                (self.t("report.card.bad_lines"), _fmt(r.validation.n_bad_lines)),
-                (self.t("report.card.dropped"), _fmt(len(r.validation.dropped_file_ids))),
-                (self.t("report.card.recommendations"), _fmt(len(r.recommendations))),
+                (self.t("report.card.images"), fmt_cell(r.dataset.num_label_files)),
+                (self.t("report.card.objects"), fmt_cell(int(r.validation.valid_mask.sum()))),
+                (self.t("report.card.classes"), fmt_cell(r.dataset.num_classes)),
+                (self.t("report.card.bad_lines"), fmt_cell(r.validation.n_bad_lines)),
+                (self.t("report.card.dropped"), fmt_cell(len(r.validation.dropped_file_ids))),
+                (self.t("report.card.recommendations"), fmt_cell(len(r.recommendations))),
             ],
             "splits": self.table(
                 r.distribution.split_summary.reset_index().assign(split=lambda d: d["split"].map(lambda s: self.t(f"split.{s}"))),
@@ -167,20 +174,20 @@ class _Builder:
         d = self.r.distribution
         boxes = d.class_boxes.copy()
         boxes.insert(0, "name", [self.class_name(i) for i in boxes.index])
-        for split in [*self.splits, "all"]:
+        for split in [*self.splits, TOTAL]:
             boxes[f"img_{split}"] = d.class_images[split]
-        imbalance = [{"split": self.t(f"split.{k}") if k != "all" else self.t("report.all"),
+        imbalance = [{"split": self.t(f"split.{k}") if k != TOTAL else self.t("report.all"),
                       "text": self.t("report.imbalance", ratio=v.ratio, max_class=self.class_name(v.max_class_id),
                                      max_count=v.max_count, min_class=self.class_name(v.min_class_id), min_count=v.min_count)}
                      for k, v in d.imbalance.items() if v is not None]
-        tests = pd.DataFrame([{"split": self.t(f"split.{s.split}"), "p": s.p_value, "js": s.js_distance,
+        tests = pd.DataFrame([{"split": self.t(f"split.{s.split}"), "p": fmt_p(s.p_value), "js": s.js_distance,
                                "v": s.cramers_v, "level": self.t(f"report.shift.{s.level}"),
                                "low": 100 * s.low_expected_frac} for s in d.split_tests.values()])
         flagged = d.consistency[d.consistency["flagged"] | d.consistency["missing"] | d.consistency["absent_in_train"]].copy()
         flagged.insert(0, "name", [self.class_name(i) for i in flagged["class_id"]])
         flagged["split"] = flagged["split"].map(lambda s: self.t(f"split.{s}"))
         result = {
-            "class_chart": _svg(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
+            "class_chart": svg_markup(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
             "class_table": self.table(boxes, {"name": "report.col.class",
                                               **{s: f"report.col.objects_in.{s}" for s in self.splits},
                                               "all": "report.col.objects_all",
@@ -194,20 +201,20 @@ class _Builder:
                                                 "train_pct": "report.col.train_pct", "split_pct": "report.col.split_pct",
                                                 "missing": "report.col.missing", "absent_in_train": "report.col.absent",
                                                 "flagged": "report.col.flagged"}) if len(flagged) else None,
-            "per_image_chart": _svg(charts.boxes_per_image(d.boxes_per_image_hist, self.splits, self.t)),
+            "per_image_chart": svg_markup(charts.boxes_per_image(d.boxes_per_image_hist, self.splits, self.t)),
             "per_image_table": self.table(d.boxes_per_image.reset_index().assign(split=lambda x: x["split"].map(lambda s: self.t(f"split.{s}"))),
                                           {"split": "report.col.split", "mean": "report.col.mean", "median": "report.col.median",
                                            "p95": "report.col.p95", "max": "report.col.max"}),
         }
         if not d.cooccurrence.empty and len(d.cooccurrence) > 1:
-            result["cooccurrence_chart"] = _svg(charts.cooccurrence(d.cooccurrence, self.names, self.t))
+            result["cooccurrence_chart"] = svg_markup(charts.cooccurrence(d.cooccurrence, self.names, self.t))
         return result
 
     def geometry(self) -> dict[str, Any]:
         g = self.r.geometry
         names_col = lambda frame: frame.assign(name=[self.class_name(i) for i in frame.index])
         top_classes = g.size_buckets.sort_values("n", ascending=False).index[:MAX_CLASS_HEATMAPS]
-        heatmaps = [(self.class_name(int(c)), _svg(charts.center_heatmap(g.class_heatmaps[int(c)], self.t, size=2.4)))
+        heatmaps = [(self.class_name(int(c)), svg_markup(charts.center_heatmap(g.class_heatmaps[int(c)], self.t, size=2.4)))
                     for c in top_classes if int(c) in g.class_heatmaps]
         width, height = g.histograms["width"], g.histograms["height"]
         stats = g.size_stats.reset_index()
@@ -218,21 +225,21 @@ class _Builder:
         aspect = g.histograms["aspect"]
         opts = self.r.config.geometry
         return {
-            "heatmap": _svg(charts.center_heatmap(g.heatmap, self.t)),
+            "heatmap": svg_markup(charts.center_heatmap(g.heatmap, self.t)),
             "class_heatmaps": heatmaps,
-            "width_chart": _svg(charts.linear_histogram(width.counts, width.edges, self.t("report.axis.width_norm"), self.t)),
-            "height_chart": _svg(charts.linear_histogram(height.counts, height.edges, self.t("report.axis.height_norm"), self.t)),
+            "width_chart": svg_markup(charts.linear_histogram(width.counts, width.edges, self.t("report.axis.width_norm"), self.t)),
+            "height_chart": svg_markup(charts.linear_histogram(height.counts, height.edges, self.t("report.axis.height_norm"), self.t)),
             "size_stats": self.table(stats, {"name": "report.col.class", "metric": "report.col.metric",
                                              "count": "report.col.objects", "mean": "report.col.mean",
                                              "p5": "report.col.p5", "median": "report.col.median",
                                              "p95": "report.col.p95", "max": "report.col.max"}),
             "top_note": self.t("report.top_note", count=charts.MAX_BARS, total=len(g.train_size_buckets))
             if len(g.train_size_buckets) > charts.MAX_BARS else "",
-            "area_chart": _svg(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
+            "area_chart": svg_markup(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
                                                     reference_lines=(opts.small_area_px, opts.medium_area_px))),
-            "aspect_chart": _svg(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
+            "aspect_chart": svg_markup(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
                                                       reference_lines=(1.0,))),
-            "sml_chart": _svg(charts.size_buckets(g.train_size_buckets, self.names, self.t)) if len(g.train_size_buckets) else None,
+            "sml_chart": svg_markup(charts.size_buckets(g.train_size_buckets, self.names, self.t)) if len(g.train_size_buckets) else None,
             "sml_table": self.table(names_col(g.train_size_buckets), {
                 "name": "report.col.class", "n": "report.col.objects", "small_pct": "report.size.small_pct",
                 "medium_pct": "report.size.medium_pct", "large_pct": "report.size.large_pct", "tiny": "report.col.tiny"}),
@@ -309,8 +316,8 @@ class _Builder:
                                         "findings": "report.col.findings", "finding": "report.col.finding_meaning",
                                         "duration": "report.col.duration", "sampled": "report.col.sampled",
                                         "status": "report.col.status"}),
-            "findings_chart": _svg(charts.algorithm_bars(labels, findings, self.t("report.axis.findings"), self.t)),
-            "duration_chart": _svg(charts.algorithm_bars(labels, durations, self.t("report.axis.seconds"), self.t)),
+            "findings_chart": svg_markup(charts.algorithm_bars(labels, findings, self.t("report.axis.findings"), self.t)),
+            "duration_chart": svg_markup(charts.algorithm_bars(labels, durations, self.t("report.axis.seconds"), self.t)),
             "details": details,
         }
 
@@ -328,21 +335,25 @@ class _Builder:
             if table_name != "points":
                 detail["tables"].append((self.t(f"report.algo_table.{table_name}"), self.table(frame, columns, 50)))
         if res.algorithm == "kmeans":
-            detail["chart"] = _svg(charts.anchors_scatter(res.tables["anchors"], self.t))
+            detail["chart"] = svg_markup(charts.anchors_scatter(res.tables["anchors"], self.t))
         elif "points" in res.tables:
-            detail["chart"] = _svg(charts.embedding_scatter(res.tables["points"], self.splits, self.t))
+            detail["chart"] = svg_markup(charts.embedding_scatter(res.tables["points"], self.splits, self.t))
         detail["summary"] = [(self.t(f"report.algo_summary.{k}"),
-                              self.t("report.yes" if v else "report.no") if k == "ood_tested" else _fmt(v, 3))
+                              self.t("report.yes" if v else "report.no") if k == "ood_tested" else fmt_cell(v, 3))
                              for k, v in res.summary.items()]
         return detail
+
+
+def environment() -> Environment:
+    """Jinja environment of the report templates (HTML autoescaping on)."""
+    return Environment(loader=PackageLoader("searchingtih.report", "templates"),
+                       autoescape=select_autoescape(["html", "j2"]), trim_blocks=True, lstrip_blocks=True)
 
 
 def render_html(result: AnalysisResult, language: str = "tr") -> str:
     """Render the full report as one self-contained HTML string."""
     builder = _Builder(result, language)
-    env = Environment(loader=PackageLoader("searchingtih.report", "templates"),
-                      autoescape=select_autoescape(["html", "j2"]), trim_blocks=True, lstrip_blocks=True)
-    template = env.get_template("report.html.j2")
+    template = environment().get_template("report.html.j2")
     return template.render(
         t=builder.t, lang=builder.tr.language, dataset=result.dataset.name,
         created=result.created_at, version=result.tool_version,
@@ -363,22 +374,13 @@ def write_report(result: AnalysisResult, path: str | Path, language: str = "tr")
     return path
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """Write UTF-8 text via a temporary file + replace; the temporary file never stays behind."""
-    temporary = path.with_name(path.name + ".tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-
-
-def check_output_path(out: Path, dataset_roots: list[Path], protected_files: list[Path] = ()) -> None:
+def check_output_path(out: Path, dataset_roots: Sequence[Path], protected_files: Sequence[Path] = (),
+                      must_be_writable: bool = False) -> None:
     """Refuse output paths inside a dataset folder or onto protected files (never damage inputs).
 
     Raises:
-        SearchingtihError: ``unsafe_output_path``.
+        SearchingtihError: ``unsafe_output_path``; ``output_not_writable`` (with
+            ``must_be_writable``) if the folder is missing or the target is a folder.
     """
     out = out.resolve()
     for root in dataset_roots:
@@ -387,3 +389,5 @@ def check_output_path(out: Path, dataset_roots: list[Path], protected_files: lis
             raise SearchingtihError("unsafe_output_path", path=str(out))
     if out in [p.resolve() for p in protected_files]:
         raise SearchingtihError("unsafe_output_path", path=str(out))
+    if must_be_writable and (not out.parent.is_dir() or out.is_dir()):
+        raise SearchingtihError("output_not_writable", path=str(out))

@@ -12,6 +12,7 @@ Examples::
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import dataclasses
 import sys
 from collections.abc import Sequence
@@ -90,7 +91,7 @@ def _config_from_args(args: argparse.Namespace) -> AnalysisConfig:
                           run_leakage=config.run_leakage and not args.no_leakage)
 
 
-def _progress_printer(t: Translator):
+def _progress_printer(t: Translator) -> Callable[[ProgressEvent], None]:
     last = {"stage": ""}
 
     def show(event: ProgressEvent) -> None:
@@ -106,15 +107,9 @@ def _check_output_paths(out: Path, args: argparse.Namespace) -> None:
     from searchingtih.report.render import check_output_path
 
     dataset = Path(args.path)
-    check_output_path(out, [dataset], [Path(args.config)] if args.config else [])
-    targets = [out]
+    check_output_path(out, [dataset], [Path(args.config)] if args.config else [], must_be_writable=True)
     if args.save_config:
-        save = Path(args.save_config)
-        check_output_path(save, [dataset])
-        targets.append(save.resolve())
-    for target in targets:
-        if not target.parent.is_dir() or target.is_dir():
-            raise SearchingtihError("output_not_writable", path=str(target))
+        check_output_path(Path(args.save_config), [dataset], [out], must_be_writable=True)
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -129,13 +124,12 @@ def _analyze(args: argparse.Namespace) -> int:
     write_report(result, out, args.lang)
     if args.save_config:   # only after a successful analysis
         save_config(config, args.save_config)
-    errors = sum(1 for r in result.recommendations if r.severity.value == "error")
-    print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=errors))
+    print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=result.n_errors))
     return 0
 
 
 def _compare(args: argparse.Namespace) -> int:
-    from searchingtih.core.compare import DatasetSummary, compare
+    from searchingtih.core.compare import DatasetSummary, compare, parse_alias
     from searchingtih.core.options import CompareOptions
     from searchingtih.core.pipeline import run_analysis
     from searchingtih.report.compare_render import write_compare_report
@@ -143,16 +137,8 @@ def _compare(args: argparse.Namespace) -> int:
 
     t = Translator(args.lang)
     out = (Path(args.out) if args.out else Path.cwd() / "comparison_report.html").resolve()
-    check_output_path(out, [Path(p) for p in args.paths])
-    if not out.parent.is_dir() or out.is_dir():
-        raise SearchingtihError("output_not_writable", path=str(out))
-    aliases = {}
-    for item in args.alias:
-        name, _, target = item.partition("=")
-        if not name.strip() or not target.strip():
-            raise SearchingtihError("invalid_alias", value=item)
-        aliases[name.strip()] = target.strip()
-    options = CompareOptions(aliases=aliases)
+    check_output_path(out, [Path(p) for p in args.paths], must_be_writable=True)
+    options = CompareOptions(aliases=dict(parse_alias(item) for item in args.alias))
     config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # algorithms are not compared
     summaries = []
     for path in args.paths:
@@ -195,7 +181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except OSError as exc:   # unwritable output etc.: a message, never a traceback
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
-        message = t.t("error.output_not_writable", path=str(exc.filename or ""))
+        message = t.t("error.write_failed", path=str(exc.filename or ""))
         print(t.t("cli.error", message=f"{message} ({exc.strerror or type(exc).__name__})"), file=sys.stderr)
         return 1
 

@@ -159,3 +159,22 @@ def test_invalid_params_in_state_do_not_break_rebuild(app, monkeypatch) -> None:
     form = ParamForm(lambda key, **p: key)
     form.show_algorithm(get_algorithm("kmeans"), {"k": "abc"})
     form.show_algorithm(get_algorithm("kmeans"), {"k": 999})
+
+
+def test_write_atomic_never_touches_existing_tmp_name(tmp_path: Path) -> None:
+    (tmp_path / "r.html.tmp").write_text("user file", encoding="utf-8")
+    write_atomic(tmp_path / "r.html", "x")
+    assert (tmp_path / "r.html.tmp").read_text(encoding="utf-8") == "user file"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["r.html", "r.html.tmp"]
+
+
+def test_load_option_ceilings() -> None:
+    with pytest.raises(SearchingtihError):
+        AnalysisConfig.from_dict({"load": {"max_label_file_bytes": 10**15}})
+
+
+def test_cli_save_config_cannot_overwrite_report(make_dataset, tmp_path: Path) -> None:
+    out = tmp_path / "r.html"
+    code = main(["analyze", str(_dataset(make_dataset)), "--out", str(out), "--save-config", str(out),
+                 "--quiet", "--algorithms", "none"])
+    assert code == 1 and not out.exists()

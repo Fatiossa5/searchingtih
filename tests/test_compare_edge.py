@@ -235,3 +235,11 @@ def test_report_all_keys_translated(summary, monkeypatch, lang: str) -> None:
     for key in sorted(used):
         assert key in load_catalog("tr") and key in load_catalog("en"), key
     assert "compare." not in html and "issue.compare" not in html
+
+
+@pytest.mark.parametrize("name", ["match", "class", "dataset"])
+def test_reserved_dataset_keys(summary, name) -> None:
+    """Dataset folders named like table columns must not break the comparison or its report."""
+    result = compare([summary(["a"], {0: 1}, key=name), summary(["a"], {0: 2}, key="other")])
+    assert name not in [d.key for d in result.datasets]
+    render_compare_html(result, "en")

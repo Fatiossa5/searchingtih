@@ -17,6 +17,10 @@ from searchingtih.core.errors import SearchingtihError
 #: Hard upper bound for ``max_boxes_for_pairwise`` (n² pairs per file beyond this get too costly).
 PAIRWISE_LIMIT_CAP = 5000
 
+#: Default Jensen-Shannon distance bands (slight / moderate / strong difference of two class
+#: distributions), shared by split comparison and dataset comparison.
+JS_BANDS: tuple[float, float, float] = (0.05, 0.10, 0.20)
+
 
 def _check_int(owner: Any, name: str, minimum: int, maximum: int | None = None) -> None:
     """Require ``owner.name`` to be an ``int`` (not bool) within ``[minimum, maximum]``."""
@@ -72,11 +76,13 @@ class LoadOptions:
     def __post_init__(self) -> None:
         if not isinstance(self.check_image_names, bool):
             raise SearchingtihError("invalid_option", name="check_image_names", value=repr(self.check_image_names))
-        for name in ("max_label_file_bytes", "max_metadata_bytes", "max_class_id", "max_class_name_chars",
-                     "progress_every"):
-            _check_int(self, name, 1)
+        # Ceilings keep a settings file from switching the size/DoS guards off.
+        for name, ceiling in (("max_label_file_bytes", 1 << 30), ("max_metadata_bytes", 50 << 20),
+                              ("max_class_id", 1_000_000), ("max_class_name_chars", 4096),
+                              ("progress_every", 1_000_000)):
+            _check_int(self, name, 1, ceiling)
         _check_int(self, "max_issues_per_file", 0)
-        _check_int(self, "max_dir_depth", 0)
+        _check_int(self, "max_dir_depth", 0, 64)
         _check_int(self, "read_workers", 1, 64)
 
 
@@ -139,9 +145,9 @@ class DistributionOptions:
     min_split_count: int = 5
     max_cooccurrence_classes: int = 500
     shift_alpha: float = 0.05
-    js_small: float = 0.05
-    js_medium: float = 0.10
-    js_large: float = 0.20
+    js_small: float = JS_BANDS[0]
+    js_medium: float = JS_BANDS[1]
+    js_large: float = JS_BANDS[2]
 
     def __post_init__(self) -> None:
         _check_float(self, "consistency_ratio", 1.0, min_inclusive=False)
@@ -334,9 +340,9 @@ class CompareOptions:
     """
 
     aliases: Mapping[str, str] = field(default_factory=dict)
-    js_small: float = 0.05
-    js_medium: float = 0.10
-    js_large: float = 0.20
+    js_small: float = JS_BANDS[0]
+    js_medium: float = JS_BANDS[1]
+    js_large: float = JS_BANDS[2]
 
     def __post_init__(self) -> None:
         if not isinstance(self.aliases, Mapping) or not all(

@@ -319,5 +319,5 @@ def divergence_matrix(divergence: pd.DataFrame, keys: Sequence[str], t: Translat
     bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
     bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
     bar.outline.set_edgecolor(theme.axis)
-    bar.set_label("JS", color=theme.ink_secondary, fontsize=8.5)
+    bar.set_label(label(t("report.col.js")), color=theme.ink_secondary, fontsize=8.5)
     return fig

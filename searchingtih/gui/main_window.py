@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 import webbrowser
 from pathlib import Path
 
@@ -230,8 +231,7 @@ class MainWindow(QMainWindow):
         entry.status, entry.result = "done", result
         self.progress.setValue(100)
         self.percent.setText("")
-        errors = sum(1 for r in result.recommendations if r.severity.value == "error")
-        self._status(self.t("gui.status.finished", count=len(result.recommendations), errors=errors))
+        self._status(self.t("gui.status.finished", count=len(result.recommendations), errors=result.n_errors))
         self._set_running(False)
         self.state.notify_entry_changed()
 
@@ -248,16 +248,23 @@ class MainWindow(QMainWindow):
             show_error(self, self.t, (key, params))
 
     def create_report(self, language: str | None) -> None:
+        """Write the selected dataset's HTML report (asks for the file) and open it."""
         entry = self.state.current_entry()
         if entry is None or entry.result is None:
             show_error(self, self.t, ("gui.error.no_result", {}))
             return
-        path = choose_report_path(self, self.t, f"{entry.name}_report.html")
+        self._write_and_open(f"{entry.name}_report.html",
+                             lambda path: write_report(entry.result, path, language or self.state.language))
+
+    def _write_and_open(self, default_name: str, writer: Callable[[Path], object],
+                        extra_roots: tuple[Path, ...] = ()) -> None:
+        """Ask for a path, write a report with ``writer``, show every failure as a message, open it."""
+        path = choose_report_path(self, self.t, default_name)
         if path is None:
             return
         try:
-            check_output_path(path, [d.path for d in self.state.datasets])
-            write_report(entry.result, path, language or self.state.language)
+            check_output_path(path, [*(d.path for d in self.state.datasets), *extra_roots])
+            writer(path)
         except SearchingtihError as exc:
             show_error(self, self.t, exc)
             return
@@ -274,7 +281,8 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self.state.config, self.state.language, self.t,
-                                lambda exc: show_error(self, self.t, exc), self)
+                                lambda exc: show_error(self, self.t, exc), self,
+                                dataset_roots=[d.path for d in self.state.datasets])
         if dialog.exec():
             self.state.set_config(dialog.result_config)
             self.state.set_language(dialog.result_language)
@@ -292,25 +300,9 @@ class MainWindow(QMainWindow):
         if result is None:
             show_error(self, self.t, ("gui.error.no_comparison", {}))
             return
-        path = choose_report_path(self, self.t, "comparison_report.html")
-        if path is None:
-            return
-        try:
-            check_output_path(path, [d.path for d in self.state.datasets])
-            write_compare_report(result, path, self.state.language)
-        except SearchingtihError as exc:
-            show_error(self, self.t, exc)
-            return
-        except OSError:
-            show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
-            return
-        except Exception as exc:  # noqa: BLE001 - never a traceback for the user
-            logging.getLogger(__name__).exception("Comparison report failed")
-            show_error(self, self.t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
-            return
-        self.reports_page.add_history(path)
-        self._status(self.t("gui.status.report_written", path=str(path)))
-        webbrowser.open(path.resolve().as_uri())
+        self._write_and_open("comparison_report.html",
+                             lambda path: write_compare_report(result, path, self.state.language),
+                             tuple(Path(d.root) for d in result.datasets))
 
     def remove_dataset(self) -> None:
         """Remove the selected dataset unless it is being analyzed."""

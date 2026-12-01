@@ -10,42 +10,31 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QTabWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
-from searchingtih.core.compare import ComparisonResult, DatasetSummary, compare
+from searchingtih.core.compare import ComparisonResult, DatasetSummary, compare, parse_aliases
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.options import CompareOptions
 from searchingtih.gui.logs import LOG_FILE
-from searchingtih.gui.state import AppState
+from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui.widgets.common import ChartView, DataTable, panel
 from searchingtih.report import charts
+from searchingtih.report.compare_render import comparison_tables
 from searchingtih.report.theme import DARK
 
 Translate = Callable[..., str]
 
 
-def parse_aliases(text: str) -> dict[str, str]:
-    """``"pedestrian=person, motorbike=motorcycle"`` → mapping (empty parts ignored).
-
-    Raises:
-        SearchingtihError: ``invalid_option`` for parts without exactly one ``=``.
-    """
-    aliases: dict[str, str] = {}
-    for part in text.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        pieces = [p.strip() for p in part.split("=")]
-        if len(pieces) != 2 or not all(pieces):
-            raise SearchingtihError("invalid_alias", value=part)
-        aliases[pieces[0]] = pieces[1]
-    return aliases
+#: Item data role holding the dataset path in the selection list.
+_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+#: Decimals shown in comparison tables (shares: 1).
+_DIGITS = 3
 
 
-def _frame_rows(frame: pd.DataFrame, digits: int = 3) -> list[list[object]]:
+def _frame_rows(frame: pd.DataFrame, digits: int = _DIGITS) -> list[list[object]]:
     return [[None if pd.isna(v) else (round(v, digits) if isinstance(v, float) else v) for v in row]
             for row in frame.itertuples(index=False)]
 
 
-def _display_names(entries) -> list[str]:
+def _display_names(entries: list[DatasetEntry]) -> list[str]:
     """Folder names, extended with the parent folder where two names collide."""
     names = [e.name for e in entries]
     return [f"{e.path.parent.name}/{e.name}" if names.count(e.name) > 1 else e.name for e in entries]
@@ -55,6 +44,7 @@ class ComparePage(QWidget):
     """Multi-dataset comparison."""
 
     report_requested = Signal()
+    #: Payload: a SearchingtihError or a ``(message_key, params)`` tuple (as accepted by show_error).
     error = Signal(object)
 
     def __init__(self, state: AppState, t: Translate) -> None:
@@ -71,7 +61,7 @@ class ComparePage(QWidget):
         self.selection = QListWidget()
         self.selection.setMaximumHeight(150)
         self.selection.itemChanged.connect(self._remember_check)
-        self._unchecked: set = set()      # paths the user unticked (kept across list rebuilds)
+        self._unchecked: set[str] = set()      # paths the user unticked (kept across list rebuilds)
         self.guide = QLabel(t("gui.compare.empty"))
         self.guide.setObjectName("muted")
         inner.addWidget(self.selection)
@@ -120,7 +110,7 @@ class ComparePage(QWidget):
             self.stale.setVisible(True)      # inputs changed: keep the tables, say they are outdated
 
     def _remember_check(self, item: QListWidgetItem) -> None:
-        path = item.data(Qt.ItemDataRole.UserRole + 1)
+        path = item.data(_PATH_ROLE)
         if item.flags() & Qt.ItemFlag.ItemIsEnabled:
             (self._unchecked.discard if item.checkState() == Qt.CheckState.Checked else self._unchecked.add)(path)
 
@@ -130,7 +120,7 @@ class ComparePage(QWidget):
         for index, (entry, name) in enumerate(zip(self.state.datasets, _display_names(self.state.datasets))):
             item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, index)
-            item.setData(Qt.ItemDataRole.UserRole + 1, str(entry.path))
+            item.setData(_PATH_ROLE, str(entry.path))
             done = entry.result is not None
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable if done
                           else item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
@@ -171,25 +161,17 @@ class ComparePage(QWidget):
             return
         t = self.t
         keys = [d.key for d in result.datasets]
-        overview = result.overview.reset_index()
-        self.overview.fill([t("compare.col.dataset"), t("report.col.images"), t("report.col.objects"),
-                            t("report.card.classes"), t("report.col.background"), t("compare.col.boxes_per_image"),
-                            t("report.size.small_pct"), t("report.card.bad_lines"), t("gui.dashboard.image_width"),
-                            t("gui.dashboard.image_height")], _frame_rows(overview))
-        class_map = result.class_map.reset_index()
-        class_map["match"] = class_map["match"].map(lambda m: t(f"compare.match.{m}"))
-        self.class_map.fill([t("report.col.class"), *keys, t("compare.col.match")], _frame_rows(class_map))
-        self.share.fill([t("report.col.class"), *keys], _frame_rows(result.class_share.reset_index(), 1))
+        tables = comparison_tables(result, t)
+        for name, widget in (("overview", self.overview), ("class_map", self.class_map),
+                             ("divergence", self.divergence), ("size", self.size)):
+            headers, frame = tables[name]
+            widget.fill(headers, _frame_rows(frame))
+        headers, frame = tables["share"]
+        self.share.fill(headers, _frame_rows(frame, 1))
         self.share_chart.set_figure(charts.dataset_class_share(result.class_share, t, DARK))
-        divergence = result.divergence.assign(level=lambda f: f["level"].map(lambda lv: t(f"report.shift.{lv}")))
-        self.divergence.fill([t("compare.col.a"), t("compare.col.b"), t("report.col.js"), t("report.col.cramers_v"),
-                              t("report.col.p_value"), t("report.col.shift"), t("compare.col.shared")],
-                             _frame_rows(divergence))
         if len(keys) > 2:
             self.divergence_chart.set_figure(charts.divergence_matrix(result.divergence, keys, t, DARK))
         else:
             self.divergence_chart.set_placeholder(t("gui.compare.matrix_needs_three"))
-        self.size.fill([t("compare.col.dataset"), t("report.size.small_pct"), t("report.size.medium_pct"),
-                        t("report.size.large_pct"), t("report.col.tiny")], _frame_rows(result.size_pct.reset_index()))
         self.issues.setPlainText("\n".join(f"• {t(i.message_key, **i.params)}" for i in result.issues)
                                  or t("report.none"))

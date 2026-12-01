@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 #: ~/.searchingtih/searchingtih.log (a per-user folder; never inside a dataset).
@@ -14,7 +15,7 @@ def setup_logging() -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        handlers.append(logging.FileHandler(LOG_FILE, encoding="utf-8"))
+        handlers.append(RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8"))
     except OSError:
         pass
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s",

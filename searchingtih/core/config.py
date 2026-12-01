@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.fileio import write_atomic
 from searchingtih.core.options import (AdvisorOptions, AlgorithmLimits, DistributionOptions, GeometryOptions,
                                        LeakageOptions, LoadOptions, ValidationOptions)
 
@@ -144,8 +145,8 @@ def _build(options_cls: type, values: Any, section: str) -> Any:
 
 
 def save_config(config: AnalysisConfig, path: str | Path) -> None:
-    """Write ``config`` as UTF-8 JSON."""
-    Path(path).write_text(json.dumps(config.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    """Write ``config`` as UTF-8 JSON (atomically)."""
+    write_atomic(Path(path), json.dumps(config.to_dict(), ensure_ascii=False, indent=2))
 
 
 def load_config(path: str | Path) -> AnalysisConfig:

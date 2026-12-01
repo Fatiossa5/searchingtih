@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_LANGUAGE = "tr"
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("tr", "en")
 _LOCALE_DIR = Path(__file__).with_name("locales")
+#: List/tuple params are shown as a comma-separated list of at most this many items.
+MAX_LISTED = 8
 
 
 @lru_cache(maxsize=None)
@@ -73,10 +75,17 @@ class Translator:
             logger.warning("Missing translation key: %s", key)
             return key
         # Params named "*_key" hold message keys themselves (e.g. "half.bottom"); translate them.
-        params = {name: self.t(value) if name.endswith("_key") and isinstance(value, str) else value
+        params = {name: self.t(value) if name.endswith("_key") and isinstance(value, str)
+                  else _join(value) if isinstance(value, (list, tuple)) else value
                   for name, value in params.items()}
         try:
             return template.format(**params)
         except (KeyError, IndexError, ValueError, TypeError):
             logger.warning("Bad placeholders for key %s with params %s", key, sorted(params))
             return template
+
+
+def _join(values: list | tuple) -> str:
+    """``[a, b, c]`` → ``"a, b, c"`` (at most :data:`MAX_LISTED` items, then ``…``)."""
+    shown = ", ".join(str(v) for v in values[:MAX_LISTED])
+    return shown + (", …" if len(values) > MAX_LISTED else "")

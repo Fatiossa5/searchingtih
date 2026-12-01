@@ -22,10 +22,11 @@
 <main>
   <h1>{{ t("compare.title") }}</h1>
   <div class="meta">{{ created }} · Searchingtih {{ version }}</div>
-  <section id="datasets"><h2>{{ t("compare.datasets") }}</h2>{{ render_table(overview) }}</section>
+  <section id="datasets"><h2>{{ t("compare.datasets") }}</h2>{{ render_table(overview) }}
+    <p class="muted">{{ t("compare.size_note") }}{% if resolution_assumed %} {{ t("compare.resolution_assumed_note") }}{% endif %}</p></section>
   <section id="classes"><h2>{{ t("compare.class_map") }}</h2><p class="muted">{{ t("compare.class_map_note") }}</p>{{ render_table(class_map) }}</section>
   <section id="share"><h2>{{ t("compare.class_share") }}</h2><div class="chart">{{ share_chart }}</div>{{ render_table(share) }}</section>
-  <section id="divergence"><h2>{{ t("compare.divergence") }}</h2><p class="muted">{{ t("report.split_tests_note") }}</p>
+  <section id="divergence"><h2>{{ t("compare.divergence") }}</h2><p class="muted">{{ t("compare.divergence_note") }}</p>
     {% if divergence_chart %}<div class="grid2"><div class="chart">{{ divergence_chart }}</div></div>{% endif %}{{ render_table(divergence) }}</section>
   <section id="size"><h2>{{ t("compare.size") }}</h2>{{ render_table(size) }}</section>
   <section id="issues"><h2>{{ t("compare.issues") }}</h2>

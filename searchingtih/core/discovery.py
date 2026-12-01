@@ -1,0 +1,208 @@
+"""Locate splits and their label/image folders inside a dataset root.
+
+Two layouts are supported:
+
+* **Split-first** (Roboflow style): ``<root>/train/labels``, ``<root>/train/images``.
+* **Type-first** (Ultralytics style): ``<root>/labels/train``, ``<root>/images/train``.
+
+Folder names are matched case-insensitively against :data:`SPLIT_ALIASES`.
+Only directory *listings* are used — image contents are never opened.
+
+Security: symbolic links and Windows junctions are never followed into directories, every
+visited folder must resolve inside the dataset root, and recursion depth is bounded.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from searchingtih.core.class_names import CLASSES_FILE_NAMES
+from searchingtih.core.issues import Issue, Severity
+from searchingtih.core.models import SPLIT_ORDER, SplitLayout
+
+SPLIT_ALIASES: dict[str, tuple[str, ...]] = {
+    "train": ("train", "training"),
+    "valid": ("valid", "val", "validation"),
+    "test": ("test", "testing"),
+}
+IMAGE_EXTENSIONS: frozenset[str] = frozenset(
+    {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".dng", ".mpo", ".pfm", ".heic"}
+)
+LABEL_EXTENSIONS: frozenset[str] = frozenset({".txt"})
+#: Metadata files that may sit next to labels but are not label files.
+NON_LABEL_FILES: frozenset[str] = frozenset({*CLASSES_FILE_NAMES, "readme.txt", "notes.txt", "license.txt"})
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """Return ``True`` if ``path`` resolves to a location inside ``root``."""
+    try:
+        Path(os.path.realpath(path)).relative_to(root)
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def is_link_like(path: str | os.PathLike[str]) -> bool:
+    """Return ``True`` for symbolic links and Windows junctions (mount points)."""
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)  # Python 3.12+
+    if isjunction is not None:
+        return bool(isjunction(path))
+    return os.path.ismount(path) if os.name == "nt" else False
+
+
+def _relative(path: Path, root: Path) -> str:
+    """Path relative to ``root`` in POSIX form (falls back to the file name)."""
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _subdirs(directory: Path, root: Path) -> dict[str, Path]:
+    """Map lower-cased child directory names to their paths.
+
+    Links, junctions and anything resolving outside ``root`` are excluded.
+    """
+    result: dict[str, Path] = {}
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.is_dir(follow_symlinks=False) or is_link_like(entry.path):
+                    continue
+                path = Path(entry.path)
+                if is_within(path, root):
+                    result.setdefault(entry.name.lower(), path)
+    except OSError:
+        return {}
+    return result
+
+
+def walk_files(directory: Path, root: Path, extensions: frozenset[str], issues: list[Issue],
+               max_depth: int, skip_dirs: frozenset[Path] = frozenset()) -> list[Path]:
+    """Recursively list regular files under ``directory`` without leaving ``root``.
+
+    Hidden files (name starting with ``.``) are ignored.
+
+    Args:
+        directory: Folder to scan.
+        root: Resolved dataset root.
+        extensions: Lower-case suffixes to keep.
+        issues: Receives ``link_outside_root`` / ``dir_too_deep`` / ``dir_read_error`` issues.
+        max_depth: Maximum nesting below ``directory``.
+        skip_dirs: Sub-folders not to descend into (e.g. ``images/`` when labels sit in the split folder).
+
+    Returns:
+        Sorted list of matching files.
+    """
+    def on_error(exc: OSError) -> None:
+        target = Path(exc.filename) if exc.filename else directory
+        issues.append(Issue("dir_read_error", Severity.WARNING, file=_relative(target, root),
+                            params={"reason": exc.strerror or type(exc).__name__}))
+
+    files: list[Path] = []
+    base_depth = len(directory.parts)
+    for current, dirnames, filenames in os.walk(directory, onerror=on_error, followlinks=False):
+        current_path = Path(current)
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            sub = current_path / name
+            if sub in skip_dirs:
+                continue
+            if is_link_like(sub) or not is_within(sub, root):
+                issues.append(Issue("link_outside_root", Severity.WARNING, file=_relative(sub, root)))
+            elif len(sub.parts) - base_depth > max_depth:
+                issues.append(Issue("dir_too_deep", Severity.WARNING, file=_relative(sub, root),
+                                    params={"limit": max_depth}))
+            else:
+                kept.append(name)
+        dirnames[:] = kept
+        for filename in filenames:
+            path = current_path / filename
+            if filename.startswith(".") or path.suffix.lower() not in extensions:
+                continue
+            if is_link_like(path) and not is_within(path, root):
+                issues.append(Issue("link_outside_root", Severity.WARNING, file=_relative(path, root)))
+                continue
+            files.append(path)
+    files.sort()
+    return files
+
+
+def _match_split_dirs(children: dict[str, Path], issues: list[Issue]) -> dict[str, Path]:
+    """Pick one directory per canonical split from ``children``; report alias clashes."""
+    found: dict[str, Path] = {}
+    for split in SPLIT_ORDER:
+        matches = [children[alias] for alias in SPLIT_ALIASES[split] if alias in children]
+        if not matches:
+            continue
+        found[split] = matches[0]
+        if len(matches) > 1:
+            issues.append(Issue("duplicate_split_alias", Severity.WARNING, split=split,
+                                params={"used": matches[0].name,
+                                        "ignored": ", ".join(m.name for m in matches[1:])}))
+    return found
+
+
+def _split_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Path, Path | None]]:
+    """Resolve ``<root>/<split>/{labels,images}``. Labels may also sit directly in ``<split>``."""
+    result: dict[str, tuple[Path, Path | None]] = {}
+    for split, split_dir in _match_split_dirs(_subdirs(root, root), issues).items():
+        children = _subdirs(split_dir, root)
+        labels_dir = children.get("labels", split_dir)
+        images_dir = children.get("images", split_dir if "labels" not in children else None)
+        result[split] = (labels_dir, images_dir)
+    return result
+
+
+def _type_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Path, Path | None]]:
+    """Resolve ``<root>/labels/<split>`` and ``<root>/images/<split>``."""
+    top = _subdirs(root, root)
+    if "labels" not in top:
+        return {}
+    label_splits = _match_split_dirs(_subdirs(top["labels"], root), issues)
+    image_splits = _match_split_dirs(_subdirs(top["images"], root), []) if "images" in top else {}
+    return {split: (path, image_splits.get(split)) for split, path in label_splits.items()}
+
+
+def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
+                    max_depth: int = 16) -> dict[str, SplitLayout]:
+    """Find all splits under ``root`` and list their label (and optionally image) files.
+
+    Args:
+        root: Resolved dataset root.
+        check_image_names: If ``True``, image file *names* are listed for orphan checks.
+        issues: Receives discovery findings.
+        max_depth: Maximum folder nesting below a split's labels/images folder.
+
+    Returns:
+        Split layouts keyed by canonical split name, in :data:`SPLIT_ORDER`. Empty if none found.
+    """
+    # Split-first wins per split; type-first fills splits it does not provide (mixed layouts).
+    raw = _type_first_layouts(root, issues)
+    raw.update(_split_first_layouts(root, issues))
+    if not raw:
+        return {}
+    layouts: dict[str, SplitLayout] = {}
+    for split in SPLIT_ORDER:
+        if split not in raw:
+            severity = Severity.INFO if split == "test" else Severity.WARNING
+            issues.append(Issue("missing_split", severity, split=split))
+            continue
+        labels_dir, images_dir = raw[split]
+        skip = frozenset({images_dir}) if images_dir is not None and images_dir != labels_dir else frozenset()
+        label_files = [
+            path for path in walk_files(labels_dir, root, LABEL_EXTENSIONS, issues, max_depth, skip)
+            if path.name.lower() not in NON_LABEL_FILES
+        ]
+        image_keys: frozenset[str] | None = None
+        if check_image_names and images_dir is not None:
+            image_files = walk_files(images_dir, root, IMAGE_EXTENSIONS, issues, max_depth)
+            image_keys = frozenset(p.relative_to(images_dir).with_suffix("").as_posix() for p in image_files)
+        dir_name = labels_dir.parent.name if labels_dir.name.lower() == "labels" else labels_dir.name
+        layouts[split] = SplitLayout(split, dir_name, labels_dir, images_dir, label_files, image_keys)
+        if not label_files:
+            issues.append(Issue("empty_split", Severity.WARNING, split=split, params={"folder": dir_name}))
+    return layouts

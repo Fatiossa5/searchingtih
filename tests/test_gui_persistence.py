@@ -1,0 +1,84 @@
+"""Session persistence (QSettings) of the desktop app."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from searchingtih.core.config import AlgorithmSelection  # noqa: E402
+from searchingtih.gui.persistence import restore_state, save_state  # noqa: E402
+from searchingtih.gui.state import AppState  # noqa: E402
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> QSettings:
+    QApplication.instance() or QApplication([])
+    return QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+
+
+def test_round_trip(settings: QSettings, tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    state = AppState(language="en")
+    state.add_dataset(a)
+    state.add_dataset(b)
+    state.select(0)
+    state.report_history = [tmp_path / "r.html"]
+    config = state.config
+    state.set_config(config.replace(
+        algorithms=AlgorithmSelection(enabled=("kmeans",), params={"kmeans": {"k": 7}}),
+        geometry=dataclasses.replace(config.geometry, image_width=1920, image_height=1080)))
+    save_state(settings, state)
+    restored = restore_state(settings)
+    assert restored.language == "en"
+    assert [e.path for e in restored.datasets] == [a.resolve(), b.resolve()]
+    assert restored.current == 0
+    assert restored.report_history == [tmp_path / "r.html"]
+    assert restored.config == state.config
+
+
+def test_missing_folders_and_bad_values_fall_back(settings: QSettings, tmp_path: Path) -> None:
+    settings.setValue("datasets", [str(tmp_path / "gone")])
+    settings.setValue("config", "{not json")
+    settings.setValue("language", "xx")
+    restored = restore_state(settings)
+    assert restored.datasets == [] and restored.language == "tr"
+    assert restored.config == AppState().config
+
+
+def test_empty_store(settings: QSettings) -> None:
+    save_state(settings, AppState())
+    restored = restore_state(settings)
+    assert restored.datasets == [] and restored.current == -1 and restored.report_history == []
+
+
+def test_window_saves_on_close_and_reanalyses_on_start(settings: QSettings, make_dataset, monkeypatch) -> None:
+    import random
+    import time
+
+    import matplotlib
+    matplotlib.use("QtAgg")
+    from searchingtih.gui import main_window
+    from tests.fixtures.synthetic import DatasetSpec, random_split
+    monkeypatch.setattr(main_window, "show_error", lambda *a: None)
+    root = make_dataset(DatasetSpec(["a"], {"train": random_split(10, 1, random.Random(1))}))
+    window = main_window.MainWindow(settings=settings)
+    window.state.add_dataset(root)
+    window.close()
+    window = main_window.MainWindow(restore_state(settings), settings, analyze_on_start=True)
+    app = QApplication.instance()
+    start = time.time()
+    while (window.state.current_entry().result is None) and time.time() - start < 60:
+        app.processEvents()
+        time.sleep(0.02)
+    assert window.state.current_entry().result is not None
+    window.close()

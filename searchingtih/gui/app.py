@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from searchingtih.gui.logs import setup_logging  # noqa: E402
 from searchingtih.gui.main_window import MainWindow  # noqa: E402
+from searchingtih.gui.persistence import app_settings, restore_state  # noqa: E402
 
 
 def stylesheet() -> str:
@@ -26,7 +27,8 @@ def run_gui(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Searchingtih")
     app.setStyleSheet(stylesheet())
-    window = MainWindow()
+    settings = app_settings()
+    window = MainWindow(restore_state(settings), settings, analyze_on_start=True)
     window.show()
     return app.exec()
 

@@ -7,7 +7,7 @@ from collections.abc import Callable
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
@@ -17,6 +17,7 @@ from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
+from searchingtih.gui.persistence import save_state
 from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ResultsPage, ValidationPage,
                                                 choose_report_path, show_error)
 from searchingtih.gui.settings_dialog import SettingsDialog
@@ -50,9 +51,13 @@ def _scrolled(widget: QWidget) -> QScrollArea:
 class MainWindow(QMainWindow):
     """Owns the state and the analysis runner; rebuilds its widgets when the language changes."""
 
-    def __init__(self, state: AppState | None = None) -> None:
+    def __init__(self, state: AppState | None = None, settings: QSettings | None = None,
+                 analyze_on_start: bool = False) -> None:
+        """``settings``: where the session is saved on close (None = not saved, e.g. in tests).
+        ``analyze_on_start``: analyse the selected (restored) dataset once the window is shown."""
         super().__init__()
         self.state = state or AppState()
+        self.settings = settings
         self.runner = AnalysisRunner()
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_finished)
@@ -62,6 +67,8 @@ class MainWindow(QMainWindow):
         self.resize(1500, 950)
         self._page_index = 2   # start on "Algorithms", like the reference (index in NAV)
         self._build()
+        if analyze_on_start and self.state.current_entry() is not None:
+            QTimer.singleShot(0, self.start_analysis)
 
     # ------------------------------------------------------------------ UI
     def t(self, key: str, **params) -> str:
@@ -320,4 +327,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.runner.shutdown()   # cancel and wait: destroying a running QThread aborts the process
+        if self.settings is not None:
+            save_state(self.settings, self.state)
         super().closeEvent(event)

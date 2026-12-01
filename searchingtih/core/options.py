@@ -54,6 +54,8 @@ class LoadOptions:
         max_issues_per_file: Per-line issues recorded per label file; the rest are summarized.
         max_dir_depth: Maximum folder nesting below a split folder.
         progress_every: Report progress every N parsed files.
+        read_workers: Threads used to read label files (I/O bound; parsing stays sequential).
+            Helps most on the first read of a folder (antivirus scanning, network drives).
     """
 
     check_image_names: bool = True
@@ -64,6 +66,7 @@ class LoadOptions:
     max_issues_per_file: int = 50
     max_dir_depth: int = 16
     progress_every: int = 200
+    read_workers: int = 8
 
     def __post_init__(self) -> None:
         if not isinstance(self.check_image_names, bool):
@@ -73,6 +76,7 @@ class LoadOptions:
             _check_int(self, name, 1)
         _check_int(self, "max_issues_per_file", 0)
         _check_int(self, "max_dir_depth", 0)
+        _check_int(self, "read_workers", 1, 64)
 
 
 @dataclass(frozen=True)

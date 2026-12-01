@@ -165,12 +165,25 @@ def _pair_findings(boxes: pd.DataFrame, valid: np.ndarray, options: ValidationOp
     file_ids = boxes["file_id"].to_numpy()[rows]
     classes = boxes["class_id"].to_numpy()[rows]
     lines = boxes["line"].to_numpy()[rows]
+    x1 = coords[:, 0] - coords[:, 2] / 2
+    x2 = coords[:, 0] + coords[:, 2] / 2
+    widths = coords[:, 2]
+    # IoU >= t implies horizontal overlap >= t * max(w_a, w_b); slack keeps exact-tolerance copies.
+    slack = 2 * options.exact_tolerance
     total = count_group_pairs(file_ids, options.max_boxes_for_pairwise)
     done = 0
     frames: list[pd.DataFrame] = []
     for left, right in group_pairs(file_ids, options.max_boxes_for_pairwise):
         if should_cancel is not None and should_cancel():
             raise SearchingtihError("cancelled")
+        done += left.size
+        overlap = np.minimum(x2[left], x2[right]) - np.maximum(x1[left], x1[right])
+        candidate = overlap >= options.near_duplicate_iou * np.maximum(widths[left], widths[right]) - slack
+        left, right = left[candidate], right[candidate]
+        if left.size == 0:
+            if progress is not None:
+                progress(done, total)
+            continue
         iou = paired_iou(coords[left], coords[right])
         same_class = classes[left] == classes[right]
         identical = np.abs(coords[left] - coords[right]).max(axis=1) <= options.exact_tolerance
@@ -185,7 +198,6 @@ def _pair_findings(boxes: pd.DataFrame, valid: np.ndarray, options: ValidationOp
                 # Report the later box of each pair, pointing at the earlier line.
                 frames.append(_finding_rows(boxes, rows[right[mask]], code, Severity.WARNING,
                                             related_line=lines[left[mask]], value=iou[mask]))
-        done += left.size
         if progress is not None:
             progress(done, total)
     return frames

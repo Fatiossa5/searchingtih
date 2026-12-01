@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -85,11 +87,15 @@ def read_text(path: Path, max_bytes: int) -> DecodedText:
         BinaryFileError: If the file looks binary.
         OSError: If the file cannot be read or is not a regular file (FIFO, device, …).
     """
-    if not path.is_file():
-        raise OSError(f"not a regular file: {path.name}")
     with path.open("rb") as handle:
-        data = handle.read(max_bytes + 1)
-    if len(data) > max_bytes:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"not a regular file: {path.name}")
+        if info.st_size > max_bytes:
+            raise FileTooLargeError
+        # Size the buffer from fstat: read(max_bytes + 1) would allocate ~max_bytes for every tiny file.
+        data = handle.read(info.st_size + 1)
+    if len(data) > max_bytes:  # the file grew after fstat
         raise FileTooLargeError
     return decode_bytes(data)
 

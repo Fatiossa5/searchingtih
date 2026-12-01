@@ -7,7 +7,8 @@ Steps: validate the root → discover splits → read class names → parse ever
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -20,7 +21,7 @@ from searchingtih.core.models import (BOX_SCHEMA, FILE_SCHEMA, ClassInfo, Datase
                                       frame_from_columns)
 from searchingtih.core.options import LoadOptions
 from searchingtih.core.parser import ParsedLabelFile, parse_label_text
-from searchingtih.core.textio import read_text_or_issue
+from searchingtih.core.textio import DecodedText, read_text_or_issue
 
 __all__ = ["CancelCheck", "LoadOptions", "ProgressCallback", "load_dataset"]
 
@@ -28,6 +29,9 @@ __all__ = ["CancelCheck", "LoadOptions", "ProgressCallback", "load_dataset"]
 ProgressCallback = Callable[[int, int], None]
 #: Returns ``True`` when the caller wants to abort.
 CancelCheck = Callable[[], bool]
+
+#: Files read ahead by the thread pool at most (bounds memory).
+_READ_WINDOW = 512
 
 
 class _Collector:
@@ -87,13 +91,34 @@ def _resolve_root(path: str | Path) -> Path:
         raise SearchingtihError("permission_denied", path=str(root)) from exc
 
 
+def _read_in_order(paths: list[Path], rels: list[str], split: str, options: LoadOptions
+                   ) -> Iterator[DecodedText | Issue]:
+    """Read files with a bounded thread pool, yielding results in input order.
+
+    Reading is I/O bound (and slow on first access because of antivirus scanning), so threads
+    help; at most ``_READ_WINDOW`` files are in flight to keep memory bounded.
+    """
+    def read(index: int) -> DecodedText | Issue:
+        return read_text_or_issue(paths[index], options.max_label_file_bytes, split, rels[index])
+
+    if options.read_workers <= 1:
+        yield from (read(i) for i in range(len(paths)))
+        return
+    executor = ThreadPoolExecutor(max_workers=options.read_workers, thread_name_prefix="searchingtih-read")
+    try:
+        for begin in range(0, len(paths), _READ_WINDOW):
+            yield from executor.map(read, range(begin, min(begin + _READ_WINDOW, len(paths))))
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+
+
 def _parse_split(layout: SplitLayout, root: Path, options: LoadOptions, collector: _Collector,
                  issues: list[Issue], tick: Callable[[], None]) -> None:
-    """Parse all label files of one split into ``collector``."""
-    for path in layout.label_files:
+    """Parse all label files of one split into ``collector`` (reading is parallel, parsing is not)."""
+    rels = [path.relative_to(root).as_posix() for path in layout.label_files]
+    for path, rel, decoded in zip(layout.label_files, rels,
+                                  _read_in_order(layout.label_files, rels, layout.name, options)):
         tick()
-        rel = path.relative_to(root).as_posix()
-        decoded = read_text_or_issue(path, options.max_label_file_bytes, layout.name, rel)
         if isinstance(decoded, Issue):
             issues.append(decoded)
             continue

@@ -92,10 +92,11 @@ def parse_line(text: str, line_no: int, split: str, file: str,
         return Issue("invalid_class_id", Severity.ERROR, **context,
                      params={"text": _excerpt(text), "limit": max_class_id})
     try:
-        x, y, w, h = (float(token) for token in tokens[1:])
+        x, y, w, h = map(float, tokens[1:])
     except ValueError:
         return Issue("non_numeric_value", Severity.ERROR, **context, params={"text": _excerpt(text)})
-    if not all(math.isfinite(value) for value in (x, y, w, h)):
+    isfinite = math.isfinite
+    if not (isfinite(x) and isfinite(y) and isfinite(w) and isfinite(h)):
         return Issue("non_finite_value", Severity.ERROR, **context, params={"text": _excerpt(text)})
     return class_id, (x, y, w, h)
 

@@ -146,3 +146,16 @@ def test_compare_page_keeps_unticked_and_marks_stale(app, make_dataset) -> None:
     state.notify_entry_changed()                 # rebuilds the list, invalidates the comparison
     assert page.selection.item(2).checkState() == Qt.CheckState.Unchecked
     assert not page.stale.isHidden()
+
+
+def test_cli_compare_checks_count_before_analysis(tmp_path: Path) -> None:
+    missing = tmp_path / "does_not_exist"     # would fail in the analysis; the count check comes first
+    assert main(["compare", str(missing), "--out", str(tmp_path / "c.html"), "--quiet", "--lang", "en"]) == 1
+
+
+def test_cli_compare_image_size(make_dataset, tmp_path: Path) -> None:
+    rng = random.Random(6)
+    roots = [make_dataset(DatasetSpec(["a"], {"train": random_split(10, 1, rng)}), f"q{i}") for i in range(2)]
+    out = tmp_path / "c.html"
+    assert main(["compare", *map(str, roots), "--out", str(out), "--image-size", "1920x1080", "--quiet"]) == 0
+    assert "1920×1080" in out.read_text(encoding="utf-8")

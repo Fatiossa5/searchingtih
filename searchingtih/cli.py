@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     comp.add_argument("paths", nargs="+", help="two or more dataset root folders")
     comp.add_argument("--out", help="report file (default: comparison_report.html in the current folder)")
     comp.add_argument("--alias", action="append", default=[], help="class synonym, e.g. pedestrian=person (repeatable)")
+    comp.add_argument("--image-size", type=_image_size,
+                      help="real image resolution used for all datasets, e.g. 1920x1080")
     comp.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE, help="report language")
     comp.add_argument("--quiet", action="store_true", help="no progress output")
 
@@ -137,9 +139,14 @@ def _compare(args: argparse.Namespace) -> int:
 
     t = Translator(args.lang)
     out = (Path(args.out) if args.out else Path.cwd() / "comparison_report.html").resolve()
+    if len(args.paths) < 2:   # before any (possibly long) analysis
+        raise SearchingtihError("compare_need_two")
     check_output_path(out, [Path(p) for p in args.paths], must_be_writable=True)
     options = CompareOptions(aliases=dict(parse_alias(item) for item in args.alias))
     config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # algorithms are not compared
+    if args.image_size:
+        config = config.replace(geometry=dataclasses.replace(
+            config.geometry, image_width=args.image_size[0], image_height=args.image_size[1]))
     summaries = []
     for path in args.paths:
         if not args.quiet:

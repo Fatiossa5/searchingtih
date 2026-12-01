@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "searchingtih"
 version = "0.1.0"
 description = "Label-only analysis, validation and recommendation tool for YOLO object detection datasets."
-readme = "README.md"
+readme = "README.en.md"   # package metadata in English; README.md is Turkish
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

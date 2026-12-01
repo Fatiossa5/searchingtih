@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
@@ -22,6 +22,7 @@ from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, Resul
                                                 choose_report_path, show_error)
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState
+from searchingtih.gui.widgets.wheel_guard import install_wheel_guard
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
 from searchingtih.gui.logs import LOG_FILE
@@ -58,6 +59,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.state = state or AppState()
         self.settings = settings
+        app = QApplication.instance()
+        if app is not None:
+            install_wheel_guard(app)
         self.runner = AnalysisRunner()
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_finished)

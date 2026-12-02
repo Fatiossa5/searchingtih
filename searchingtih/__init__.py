@@ -7,4 +7,4 @@ The package is split into independent layers:
 * ``searchingtih.report`` / ``searchingtih.gui`` — presentation layers built on top of ``core``.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

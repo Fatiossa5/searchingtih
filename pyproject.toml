@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "searchingtih"
-version = "0.1.0"
+version = "0.1.1"
 description = "Label-only analysis, validation and recommendation tool for YOLO object detection datasets."
 readme = "README.en.md"   # package metadata in English; README.md is Turkish
 requires-python = ">=3.10"

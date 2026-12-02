@@ -145,3 +145,28 @@ def test_report_without_result_shows_error(app, errors) -> None:
     window.create_report(None)
     assert errors and errors[0][0] == "gui.error.no_result"
     window.close()
+
+
+def test_validation_lists_unparseable_lines_and_status_survives_language_change(app, make_dataset, errors) -> None:
+    root = _dataset(make_dataset)
+    label = sorted((root / "train" / "labels").glob("*.txt"))[0]
+    label.write_text(label.read_text(encoding="utf-8") + "1 0.5 0.5 0.3\n", encoding="utf-8")   # 4 values
+    window = MainWindow()
+    window.state.add_dataset(root)
+    window.start_analysis()
+    _wait(app, window)
+    result = window.state.current_entry().result
+    assert result.validation.n_format_errors == 1
+    page = window.pages.widget(main_window_module.NAV_INDEX["validation"]).widget()
+    files = [page.issues.item(r, 2).text() for r in range(page.issues.rowCount())]
+    assert any(f.endswith(f"{label.name}:{len(label.read_text().splitlines())}") for f in files)   # file:line
+
+    finished = window.status_text.toolTip()                                  # full text (label is elided)
+    window.state.set_language("en")
+    app.processEvents()
+    assert window.status_text.toolTip() != finished                          # re-translated, not reset
+    assert window.status_text.toolTip() == window.t("gui.status.finished", count=len(result.recommendations),
+                                                 errors=result.n_errors)
+    assert window.progress.value() == 100
+    assert not errors
+    window.close()

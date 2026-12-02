@@ -129,10 +129,13 @@ class ValidationPage(QWidget):
         if result is None:
             self.issues.fill([], [])
             return
-        issues = sorted(result.validation.issues, key=lambda i: -i.severity.rank)
+        # Loading issues too: unparseable lines are counted in "Invalid lines" but recorded while reading.
+        issues = sorted([*result.dataset.issues, *result.validation.issues],
+                        key=lambda i: -i.severity.rank)[:MAX_TABLE_ROWS]
         self.issues.fill([self.t("report.col.severity"), self.t("report.col.split"), self.t("report.col.file"),
                           self.t("report.col.message")],
-                         [[self.t(f"severity.{i.severity.value}"), _split_name(self.t, i.split), i.file or "",
+                         [[self.t(f"severity.{i.severity.value}"), _split_name(self.t, i.split),
+                           f"{i.file}:{i.line}" if i.file and i.line else i.file or "",
                            self.t(i.message_key, **i.params)] for i in issues])
 
     def _fill_findings(self, *_: object) -> None:

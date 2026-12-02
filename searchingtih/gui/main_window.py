@@ -92,6 +92,8 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon())
         self.resize(1500, 950)
         self._page_index = NAV_INDEX["algorithms"]   # start on "Algorithms", like the reference
+        self._status_message: tuple[str, dict] = ("gui.status.ready", {})   # re-translated on rebuild
+        self._progress_value = 0
         self._build()
         if analyze_on_start and self.state.current_entry() is not None:
             QTimer.singleShot(0, self.start_analysis)
@@ -199,12 +201,13 @@ class MainWindow(QMainWindow):
         bar.setObjectName("topBar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(18, 8, 18, 8)
-        self.status_text = QLabel(self.t("gui.status.ready"))
+        self.status_text = QLabel()
         self.status_text.setMinimumWidth(320)
         self.status_text.setMaximumWidth(620)
         self.progress = SmoothProgress()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
+        self.progress.reset_to(self._progress_value)
         self.percent = QLabel("")
         self.percent.setMinimumWidth(48)
         self.cancel_button = QPushButton(self.t("gui.status.cancel"))
@@ -214,6 +217,7 @@ class MainWindow(QMainWindow):
         for widget, stretch in ((self.status_text, 0), (self.progress, 1), (self.percent, 0),
                                 (self.cancel_button, 0), (self.ready, 0)):
             layout.addWidget(widget, stretch)
+        self._status(self._status_message[0], **self._status_message[1])
         return bar
 
     def _go(self, index: int) -> None:
@@ -247,7 +251,7 @@ class MainWindow(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, self.t("gui.top.load"))
         if folder:
             self.state.add_dataset(Path(folder))
-            self._status(self.t("gui.status.loaded", name=Path(folder).name))
+            self._status("gui.status.loaded", name=Path(folder).name)
 
     def start_analysis(self) -> None:
         entry = self.state.current_entry()
@@ -255,11 +259,11 @@ class MainWindow(QMainWindow):
             show_error(self, self.t, ("gui.error.no_dataset", {}))
             return
         if self.runner.busy:
-            self._status(self.t("gui.status.already_running"))
+            self._status("gui.status.already_running")
             return
         entry.status, entry.error = "running", ""
         self.state.notify_entry_changed()
-        self.progress.reset_to(0)
+        self._set_progress(0)
         self._set_running(True)
         self._running_entry = entry
         self.runner.start(entry.path, self.state.config)
@@ -269,16 +273,17 @@ class MainWindow(QMainWindow):
         text = self.t(f"stage.{stage}")
         if detail:
             text += f" — {self.t(f'algo.{detail}.name')}"
-        self._status(self.t("gui.status.stage_running", stage=text))
-        self.progress.animate_to(int(fraction * 100))
+        self._status("gui.status.stage_running", stage=text)
+        self._progress_value = int(fraction * 100)
+        self.progress.animate_to(self._progress_value)
         self.percent.setText(self.t("gui.status.percent", value=int(fraction * 100)))
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
         entry.status, entry.result = "done", result
-        self.progress.reset_to(100)
+        self._set_progress(100)
         self.percent.setText("")
-        self._status(self.t("gui.status.finished", count=len(result.recommendations), errors=result.n_errors))
+        self._status("gui.status.finished", count=len(result.recommendations), errors=result.n_errors)
         self._set_running(False)
         self.state.notify_entry_changed()
 
@@ -286,9 +291,9 @@ class MainWindow(QMainWindow):
         entry = self._running_entry
         entry.status = "pending" if key == "error.cancelled" else "failed"
         entry.error = self.t(key, **params)
-        self.progress.reset_to(0)
+        self._set_progress(0)
         self.percent.setText("")
-        self._status(entry.error)
+        self._status(key, **params)
         self._set_running(False)
         self.state.notify_entry_changed()
         if key != "error.cancelled":
@@ -323,7 +328,7 @@ class MainWindow(QMainWindow):
             show_error(self, self.t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
             return
         self.reports_page.add_history(path)
-        self._status(self.t("gui.status.report_written", path=str(path)))
+        self._status("gui.status.report_written", path=str(path))
         webbrowser.open(path.resolve().as_uri())
 
     def open_settings(self) -> None:
@@ -355,15 +360,21 @@ class MainWindow(QMainWindow):
         """Remove the selected dataset unless it is being analyzed."""
         entry = self.state.current_entry()
         if entry is not None and self.runner.busy and entry is getattr(self, "_running_entry", None):
-            self._status(self.t("gui.status.cannot_remove_running"))
+            self._status("gui.status.cannot_remove_running")
             return
         self.state.remove_current()
 
-    def _status(self, text: str) -> None:
-        """Status bar message, elided to fit; the full text is in the tooltip."""
+    def _status(self, key: str, **params) -> None:
+        """Status bar message (i18n key), elided to fit; the full text is in the tooltip."""
+        self._status_message = (key, params)
+        text = self.t(key, **params)
         metrics = self.status_text.fontMetrics()
         self.status_text.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, self.status_text.maximumWidth()))
         self.status_text.setToolTip(text)
+
+    def _set_progress(self, value: int) -> None:
+        self._progress_value = value
+        self.progress.reset_to(value)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.runner.shutdown()   # cancel and wait: destroying a running QThread aborts the process

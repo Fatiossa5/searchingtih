@@ -24,7 +24,8 @@ from PIL import Image
 icon_file = os.path.join(workpath, "searchingtih.ico")
 os.makedirs(workpath, exist_ok=True)
 Image.open(os.path.join(SPECPATH, "..", "searchingtih", "gui", "assets", "icon.png")).save(
-    icon_file, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    icon_file, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+    bitmap_format="bmp")   # PNG-compressed small entries render as noise in some Windows shells
 
 a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],

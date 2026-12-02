@@ -5,6 +5,22 @@
 A desktop / command-line tool that analyses and validates YOLO object detection datasets **by reading label
 files only**, and produces reasoned recommendations.
 
+**[⬇ Download the Windows app](https://github.com/Fatiossa5/searchingtih/releases/latest)** — no Python installation needed.
+
+![Results page](docs/images/results_en.png)
+
+## Screenshots
+
+> Taken on a synthetic traffic dataset (980 label files, 8 classes, a few deliberate labelling mistakes).
+
+| Basic Analysis | Algorithms |
+|---|---|
+| ![Basic Analysis: training advice and images/labels per class](docs/images/basic_en.png) | ![Algorithm selection and parameters](docs/images/algorithms_en.png) |
+
+| Validation |
+|---|
+| ![Validation: invalid label lines with file and line number](docs/images/validation_en.png) |
+
 ## Purpose and core principle
 
 Searchingtih finds dataset problems before training (corrupt labels, class imbalance, leakage between splits,
@@ -125,7 +141,7 @@ python -m searchingtih
 ```
 
 Running without arguments opens the app (if PySide6 is not installed the help text is printed). Sidebar:
-Datasets, Validation, Algorithms, Results, Compare, Reports. The analysis runs in the background and can be
+Datasets, Basic Analysis, Validation, Algorithms, Results, Compare, Reports. The analysis runs in the background and can be
 cancelled; the settings dialog can load and save a JSON settings file.
 
 ### Command line (CLI)
@@ -210,6 +226,8 @@ values are rejected. The same file can be loaded and saved from the GUI settings
 Tests build synthetic datasets with `tests/fixtures/synthetic.py`; no real dataset is needed.
 
 ## Windows app (exe)
+
+A prebuilt version is on the [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) page: unzip it and run `Searchingtih\Searchingtih.exe`. To build it yourself:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1

@@ -5,6 +5,22 @@
 YOLO nesne tespiti veri setlerini **yalnızca etiket dosyalarını okuyarak** analiz eden, doğrulayan ve
 gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 
+**[⬇ Windows uygulamasını indir](https://github.com/Fatiossa5/searchingtih/releases/latest)** — Python kurulumu gerekmez.
+
+![Sonuçlar ekranı](docs/images/results_tr.png)
+
+## Ekran görüntüleri
+
+> Görüntüler sentetik bir trafik veri setiyle alınmıştır (980 etiket dosyası, 8 sınıf, birkaç bilinçli etiket hatası).
+
+| Basit Analiz | Algoritmalar |
+|---|---|
+| ![Basit Analiz: eğitim önerileri ve sınıf bazında görsel/etiket sayıları](docs/images/basic_tr.png) | ![Algoritma seçimi ve parametreler](docs/images/algorithms_tr.png) |
+
+| Doğrulama |
+|---|
+| ![Doğrulama: hatalı etiket satırları dosya ve satır numarasıyla](docs/images/validation_tr.png) |
+
 ## Amaç ve temel ilke
 
 Searchingtih eğitimden önce veri setindeki sorunları (bozuk etiketler, sınıf dengesizliği, split'ler arası
@@ -126,7 +142,7 @@ python -m searchingtih
 ```
 
 Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım metni yazdırılır). Sol menü:
-Veri Setleri, Doğrulama, Algoritmalar, Sonuçlar, Karşılaştır, Raporlar. Analiz arka planda çalışır ve
+Veri Setleri, Basit Analiz, Doğrulama, Algoritmalar, Sonuçlar, Karşılaştır, Raporlar. Analiz arka planda çalışır ve
 iptal edilebilir; ayarlar penceresinden JSON ayar dosyası yüklenip kaydedilebilir.
 
 ### Komut satırı (CLI)
@@ -211,6 +227,8 @@ geçersiz değerler reddedilir. Aynı dosya GUI'deki ayarlar penceresinden de y�
 Testler `tests/fixtures/synthetic.py` ile sentetik veri setleri üretir; gerçek veri seti gerekmez.
 
 ## Windows uygulaması (exe)
+
+Hazır derlenmiş sürüm [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) sayfasında: zip'i çıkarıp `Searchingtih\Searchingtih.exe` dosyasını çalıştırmanız yeterli. Kendiniz derlemek için:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1

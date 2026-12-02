@@ -55,3 +55,9 @@ desktop.ini
 
 # --- Local progress notes ---
 /ILERLEME.txt
+
+# --- Local-only (development notes, agent definitions, design draft, source logo) ---
+CLAUDE.md
+.claude/
+docs/ui_reference.png
+Logo.jpg

@@ -60,7 +60,7 @@ def test_window_builds(app, language: str) -> None:
     window.state.set_language(language)
     window.show()
     app.processEvents()
-    assert window.pages.count() == len(main_window_module.NAV) == 6
+    assert window.pages.count() == len(main_window_module.NAV) == 7
     assert "Searchingtih" in window.windowTitle()
     window.close()
 
@@ -77,6 +77,15 @@ def test_analysis_runs_in_background_and_updates_pages(app, make_dataset, errors
     assert entry.status == "done" and entry.result is not None and not errors
     assert window.results_page.card_images.value.text() == "75"
     assert window.results_page.results_table.rowCount() == len(entry.result.algorithms)
+    basic, dist = window.basic_page, entry.result.distribution     # Basic analysis: counts per class
+    assert basic.class_table.rowCount() == entry.result.dataset.num_classes
+    assert basic.split_table.rowCount() == len(dist.split_summary) + 1  # + total row
+    table = basic.class_table
+    for r in range(table.rowCount()):
+        class_id = int(table.item(r, 0).text().split(" ")[0])
+        assert table.item(r, table.columnCount() - 2).data(0) == dist.class_images.at[class_id, "all"]
+        assert table.item(r, table.columnCount() - 1).data(0) == dist.class_boxes.at[class_id, "all"]
+    assert "batch" in basic.model.toPlainText().lower()       # training advice shown on top
     window.state.set_language("en")                # rebuild keeps results
     app.processEvents()
     assert window.state.current_entry().result is entry.result

@@ -157,7 +157,7 @@ class ResultsPage(QWidget):
     def _show_details(self, result) -> None:
         t = self.t
         self.recommendations.setHtml(self._recommendations_html(result))
-        self.model.setHtml(self._model_html(result))
+        self.model.setHtml(model_advice_html(self.t, result))
         self.heatmap.set_figure(charts.center_heatmap(result.geometry.heatmap, t, DARK))
         if len(result.geometry.train_size_buckets):
             self.sizes.set_figure(charts.size_buckets(result.geometry.train_size_buckets,
@@ -193,19 +193,21 @@ class ResultsPage(QWidget):
                 + "</div>")
         return "".join(parts) or f"<p>{html.escape(self.t('report.no_recommendations'))}</p>"
 
-    def _model_html(self, result) -> str:
-        advice = result.model_advice
-        if advice is None:
-            return html.escape(self.t("report.none"))
-        batch = str(advice.batch) if advice.batch else f"{advice.batch_range[0]}–{advice.batch_range[1]} (batch=-1)"
-        rows = [(self.t("report.model.model"), advice.model), (self.t("report.model.imgsz"), str(advice.imgsz))]
-        if advice.imgsz_alternatives:
-            rows.append((self.t("report.model.imgsz_alt"), ", ".join(map(str, advice.imgsz_alternatives))))
-        rows += [(self.t("report.model.batch"), batch),
-                 (self.t("report.model.epochs"), f"{advice.epochs[0]}–{advice.epochs[1]}"),
-                 (self.t("report.model.patience"), str(advice.patience))] + [(k, str(v)) for k, v in advice.settings.items()]
-        table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#9aa3ad'>{html.escape(k)}</td>"
-                        f"<td><code>{html.escape(v)}</code></td></tr>" for k, v in rows)
-        reasons = "".join(f"<li>{html.escape(self.t(f'model.reason.{r.code}', **r.params))}</li>" for r in advice.reasons)
-        return (f"<p style='background:#2a2410;padding:8px;border-radius:6px'>{html.escape(self.t('model.disclaimer'))}</p>"
-                f"<table>{table}</table><h4>{html.escape(self.t('report.model.reasons'))}</h4><ul>{reasons}</ul>")
+
+def model_advice_html(t: Translate, result) -> str:
+    """Model and training-parameter advice as HTML (Results and Basic analysis pages)."""
+    advice = result.model_advice
+    if advice is None:
+        return html.escape(t("report.none"))
+    batch = str(advice.batch) if advice.batch else f"{advice.batch_range[0]}–{advice.batch_range[1]} (batch=-1)"
+    rows = [(t("report.model.model"), advice.model), (t("report.model.imgsz"), str(advice.imgsz))]
+    if advice.imgsz_alternatives:
+        rows.append((t("report.model.imgsz_alt"), ", ".join(map(str, advice.imgsz_alternatives))))
+    rows += [(t("report.model.batch"), batch),
+             (t("report.model.epochs"), f"{advice.epochs[0]}–{advice.epochs[1]}"),
+             (t("report.model.patience"), str(advice.patience))] + [(k, str(v)) for k, v in advice.settings.items()]
+    table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#9aa3ad'>{html.escape(k)}</td>"
+                    f"<td><code>{html.escape(v)}</code></td></tr>" for k, v in rows)
+    reasons = "".join(f"<li>{html.escape(t(f'model.reason.{r.code}', **r.params))}</li>" for r in advice.reasons)
+    return (f"<p style='background:#2a2410;padding:8px;border-radius:6px'>{html.escape(t('model.disclaimer'))}</p>"
+            f"<table>{table}</table><h4>{html.escape(t('report.model.reasons'))}</h4><ul>{reasons}</ul>")

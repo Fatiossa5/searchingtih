@@ -546,5 +546,19 @@
   "error.write_failed": "Dosya yazılamadı: {path}",
   "compare.divergence_note": "Her veri seti çifti için sınıf dağılımları karşılaştırılır: Jensen-Shannon mesafesi (0 = aynı, 1 = tamamen farklı) farkın büyüklüğünü, ki-kare testinin p değeri farkın rastlantı olup olmadığını, Cramér's V etki büyüklüğünü gösterir. Çok büyük setlerde küçük farklar da anlamlı çıkar; düzey sütunu JS mesafesine göredir.",
   "compare.size_note": "Küçük/orta/büyük oranları COCO eşikleriyle (32² ve 96² piksel) eğitim ölçeğinde hesaplanır; 'Çok küçük (%)' kısa kenarı birkaç pikselin altında kalan kutuların yüzdesidir.",
-  "compare.resolution_assumed_note": "* Görsel çözünürlüğü verilmedi; 640×640 varsayıldı."
+  "compare.resolution_assumed_note": "* Görsel çözünürlüğü verilmedi; 640×640 varsayıldı.",
+  "gui.nav.basic": "Basit Analiz",
+  "gui.basic.model": "Model eğitimi için parametre önerileri",
+  "gui.basic.splits": "Split özeti",
+  "gui.basic.classes": "Sınıf bazında görsel ve etiket sayıları",
+  "gui.basic.total": "Toplam",
+  "gui.basic.col.split": "Split",
+  "gui.basic.col.images": "Görsel",
+  "gui.basic.col.background": "Etiketsiz görsel (arka plan)",
+  "gui.basic.col.labels": "Etiket (nesne)",
+  "gui.basic.col.class": "Sınıf",
+  "gui.basic.col.images_in": "{split} görsel",
+  "gui.basic.col.labels_in": "{split} etiket",
+  "gui.basic.col.total_images": "Toplam görsel",
+  "gui.basic.col.total_labels": "Toplam etiket"
 }

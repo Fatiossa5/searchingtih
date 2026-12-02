@@ -546,5 +546,19 @@
   "error.write_failed": "The file could not be written: {path}",
   "compare.divergence_note": "For each pair of datasets the class distributions are compared: the Jensen-Shannon distance (0 = identical, 1 = completely different) shows how large the difference is, the chi-square p-value whether it could be chance, and Cramér's V the effect size. With very large datasets even small differences are significant; the level column follows the JS distance.",
   "compare.size_note": "Small/medium/large shares use the COCO thresholds (32² and 96² pixels) at the training scale; 'Tiny (%)' is the share of boxes whose shorter side is only a few pixels.",
-  "compare.resolution_assumed_note": "* No image resolution given; 640×640 was assumed."
+  "compare.resolution_assumed_note": "* No image resolution given; 640×640 was assumed.",
+  "gui.nav.basic": "Basic Analysis",
+  "gui.basic.model": "Training parameter suggestions",
+  "gui.basic.splits": "Split summary",
+  "gui.basic.classes": "Images and labels per class",
+  "gui.basic.total": "Total",
+  "gui.basic.col.split": "Split",
+  "gui.basic.col.images": "Images",
+  "gui.basic.col.background": "Unlabelled images (background)",
+  "gui.basic.col.labels": "Labels (objects)",
+  "gui.basic.col.class": "Class",
+  "gui.basic.col.images_in": "{split} images",
+  "gui.basic.col.labels_in": "{split} labels",
+  "gui.basic.col.total_images": "Total images",
+  "gui.basic.col.total_labels": "Total labels"
 }

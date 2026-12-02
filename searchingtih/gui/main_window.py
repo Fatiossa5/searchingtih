@@ -21,6 +21,7 @@ from searchingtih.gui.pages.dashboard import DashboardPage
 from searchingtih.gui.persistence import save_state
 from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ValidationPage, choose_report_path,
                                                 show_error)
+from searchingtih.gui.pages.basic_page import BasicPage
 from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState
@@ -33,7 +34,8 @@ from searchingtih.report.compare_render import write_compare_report
 from searchingtih.report.render import check_output_path, write_report
 
 #: Sidebar entries (page key → i18n key), in the reference order.
-NAV = (("datasets", "gui.nav.datasets"), ("validation", "gui.nav.validation"), ("algorithms", "gui.nav.algorithms"),
+NAV = (("datasets", "gui.nav.datasets"), ("basic", "gui.nav.basic"), ("validation", "gui.nav.validation"),
+       ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
 STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
@@ -89,7 +91,7 @@ class MainWindow(QMainWindow):
         self.state.language_changed.connect(self._build)
         self.setWindowIcon(app_icon())
         self.resize(1500, 950)
-        self._page_index = 2   # start on "Algorithms", like the reference (index in NAV)
+        self._page_index = NAV_INDEX["algorithms"]   # start on "Algorithms", like the reference
         self._build()
         if analyze_on_start and self.state.current_entry() is not None:
             QTimer.singleShot(0, self.start_analysis)
@@ -123,7 +125,8 @@ class MainWindow(QMainWindow):
         self.compare_page.error.connect(lambda exc: show_error(self, self.t, exc))
         self.compare_page.report_requested.connect(self.create_compare_report)
         self.results_page = ResultsPage(self.state, self.t)
-        for page in (self.datasets_page, ValidationPage(self.state, self.t), self.dashboard,
+        self.basic_page = BasicPage(self.state, self.t)
+        for page in (self.datasets_page, self.basic_page, ValidationPage(self.state, self.t), self.dashboard,
                      self.results_page, self.compare_page, self.reports_page):
             self.pages.addWidget(_scrolled(page))
         body.addWidget(self.pages, 1)

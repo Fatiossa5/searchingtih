@@ -9,4 +9,6 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
     --distpath (Join-Path $root "dist") `
     --workpath (Join-Path $root "build") `
     (Join-Path $PSScriptRoot "searchingtih.spec")
+# Ship the .ico next to the exe so shortcuts can use it directly (Explorer caches exe icons stubbornly).
+Copy-Item (Join-Path $root "build\searchingtih\searchingtih.ico") (Join-Path $root "dist\Searchingtih\Searchingtih.ico") -Force
 Write-Host "Built: $(Join-Path $root 'dist\Searchingtih\Searchingtih.exe')"

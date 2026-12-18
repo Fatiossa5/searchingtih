@@ -5,7 +5,9 @@ Two layouts are supported:
 * **Split-first** (Roboflow style): ``<root>/train/labels``, ``<root>/train/images``.
 * **Type-first** (Ultralytics style): ``<root>/labels/train``, ``<root>/images/train``.
 
-Folder names are matched case-insensitively against :data:`SPLIT_ALIASES`.
+Folder names are matched case-insensitively against :data:`SPLIT_ALIASES`. Inside a split the
+label folder may be called ``labels`` or ``annotations`` (Pascal VOC); without one, annotation
+files are looked for in the split folder itself (Roboflow COCO / VOC / CSV / TFRecord exports).
 Only directory *listings* are used — image contents are never opened.
 
 Security: symbolic links and Windows junctions are never followed into directories, every
@@ -30,6 +32,8 @@ IMAGE_EXTENSIONS: frozenset[str] = frozenset(
     {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".dng", ".mpo", ".pfm", ".heic"}
 )
 LABEL_EXTENSIONS: frozenset[str] = frozenset({".txt"})
+#: Accepted names of the label folder inside a split folder, in priority order.
+LABEL_DIR_NAMES: tuple[str, ...] = ("labels", "annotations")
 #: Metadata files that may sit next to labels but are not label files.
 NON_LABEL_FILES: frozenset[str] = frozenset({*CLASSES_FILE_NAMES, "readme.txt", "notes.txt", "license.txt"})
 
@@ -151,8 +155,9 @@ def _split_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Pat
     result: dict[str, tuple[Path, Path | None]] = {}
     for split, split_dir in _match_split_dirs(_subdirs(root, root), issues).items():
         children = _subdirs(split_dir, root)
-        labels_dir = children.get("labels", split_dir)
-        images_dir = children.get("images", split_dir if "labels" not in children else None)
+        label_folder = next((name for name in LABEL_DIR_NAMES if name in children), None)
+        labels_dir = children[label_folder] if label_folder else split_dir
+        images_dir = children.get("images", split_dir if label_folder is None else None)
         result[split] = (labels_dir, images_dir)
     return result
 
@@ -168,7 +173,8 @@ def _type_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Path
 
 
 def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
-                    max_depth: int = 16) -> dict[str, SplitLayout]:
+                    max_depth: int = 16, label_extensions: frozenset[str] = LABEL_EXTENSIONS
+                    ) -> dict[str, SplitLayout]:
     """Find all splits under ``root`` and list their label (and optionally image) files.
 
     Args:
@@ -176,6 +182,7 @@ def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
         check_image_names: If ``True``, image file *names* are listed for orphan checks.
         issues: Receives discovery findings.
         max_depth: Maximum folder nesting below a split's labels/images folder.
+        label_extensions: Suffixes of annotation files (YOLO ``.txt`` by default).
 
     Returns:
         Split layouts keyed by canonical split name, in :data:`SPLIT_ORDER`. Empty if none found.
@@ -194,14 +201,14 @@ def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
         labels_dir, images_dir = raw[split]
         skip = frozenset({images_dir}) if images_dir is not None and images_dir != labels_dir else frozenset()
         label_files = [
-            path for path in walk_files(labels_dir, root, LABEL_EXTENSIONS, issues, max_depth, skip)
+            path for path in walk_files(labels_dir, root, label_extensions, issues, max_depth, skip)
             if path.name.lower() not in NON_LABEL_FILES
         ]
         image_keys: frozenset[str] | None = None
         if check_image_names and images_dir is not None:
             image_files = walk_files(images_dir, root, IMAGE_EXTENSIONS, issues, max_depth)
             image_keys = frozenset(p.relative_to(images_dir).with_suffix("").as_posix() for p in image_files)
-        dir_name = labels_dir.parent.name if labels_dir.name.lower() == "labels" else labels_dir.name
+        dir_name = labels_dir.parent.name if labels_dir.name.lower() in LABEL_DIR_NAMES else labels_dir.name
         layouts[split] = SplitLayout(split, dir_name, labels_dir, images_dir, label_files, image_keys)
         if not label_files:
             issues.append(Issue("empty_split", Severity.WARNING, split=split, params={"folder": dir_name}))

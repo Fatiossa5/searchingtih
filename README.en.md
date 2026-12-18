@@ -2,8 +2,8 @@
 
 [Türkçe](README.md) | **English**
 
-A desktop / command-line tool that analyses and validates YOLO object detection datasets **by reading label
-files only**, and produces reasoned recommendations.
+A desktop / command-line tool that analyses and validates object detection datasets (YOLO, COCO, Pascal VOC,
+CreateML, CSV, TFRecord) **by reading label files only**, and produces reasoned recommendations.
 
 **[⬇ Download the Windows app](https://github.com/Fatiossa5/searchingtih/releases/latest)** — no Python installation needed.
 
@@ -26,8 +26,8 @@ files only**, and produces reasoned recommendations.
 Searchingtih finds dataset problems before training (corrupt labels, class imbalance, leakage between splits,
 small objects, position bias, etc.).
 
-- The only files read are label `.txt` files, `classes.txt` and `data.yaml`
-  (`data.yml`, `dataset.yaml`, `dataset.yml` are also accepted).
+- The only files read are label/annotation files (see [Supported label formats](#supported-label-formats)),
+  `classes.txt` and `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` are also accepted).
 - **Image files are never opened.** Only image *file names* are taken from directory listings (to find images
   without labels / labels without images); this can be switched off (`--no-image-check` or the settings).
 - YAML is read exclusively with `yaml.safe_load`; folder walks never leave the dataset root
@@ -59,6 +59,27 @@ dataset/                           dataset/
   layouts may also be mixed.
 - Class name priority: `classes.txt` → `names` in `data.yaml` (list or `{id: name}` mapping) → if neither
   exists, inferred from the labels (placeholder names `class_0`, `class_1`, …).
+
+## Supported label formats
+
+The format is detected automatically. If the dataset has YOLO `.txt` labels, YOLO is used; otherwise the formats
+below are tried in order. All are converted internally to YOLO coordinates (normalized center/size), so every
+analysis, algorithm and the report work the same way. The format used is shown on the Datasets page and in the report.
+
+| Format | Files | Note |
+|---|---|---|
+| YOLO | `labels/*.txt`, `data.yaml` / `classes.txt` | Native format |
+| Pascal VOC | One `.xml` per image (in the split folder or in `annotations/`) | Class names from the XML; order from `classes.txt` if present |
+| COCO | `_annotations.coco.json` (one `.json` per split) | Class names from `categories`; Roboflow's empty super-category entry is skipped |
+| CreateML | `_annotations.createml.json` | No image size in the file; boxes are scaled with a default **640×640** (`load.createml_image_size` setting) and a warning is shown |
+| TensorFlow CSV | `_annotations.csv` (`filename,width,height,class,xmin,ymin,xmax,ymax`) | A row with an empty class = background image |
+| TFRecord | `*.tfrecord` + `*label_map.pbtxt` | Embedded image bytes are never decoded; only label fields are read |
+
+- The split folder layout is the same as for YOLO (`train/`, `valid/`, `test/`); Roboflow exports open directly.
+- For multi-image files (COCO, CreateML, CSV, TFRecord), findings show the image name and the object's position in
+  that image; unreadable entries are listed with the file name and entry/row number.
+- XML files containing `DOCTYPE`/`ENTITY` are rejected for safety; the size limit for multi-image files is the
+  `load.max_annotation_file_bytes` setting (default 1 GB).
 
 ## Features
 
@@ -285,6 +306,9 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
   for pixel quantities; the report states this assumption.
 - **Recommendations are rule-based:** model/parameter advice is a starting point and should be confirmed by
   training results.
+- **Object detection (box) labels only:** semantic segmentation masks (`.png`) are image files and are never
+  read; classification (folder structure) and OCR (PaddleOCR) datasets have no boxes and are outside the scope
+  of these analyses.
 - **No PDF report**; only HTML reports are produced.
 - **Windows Defender:** when a folder is read for the first time, real-time scanning of many small label files
   can slow the analysis noticeably; later runs are faster.

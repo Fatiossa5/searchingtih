@@ -125,6 +125,7 @@ class Dataset:
         boxes: Parsed boxes, schema :data:`BOX_SCHEMA`.
         files: Per-label-file summary, schema :data:`FILE_SCHEMA`.
         issues: Findings from loading and parsing.
+        format: Annotation format the boxes were read from (``formats.YOLO``, ``VOC``, ``COCO``, …).
     """
 
     root: Path
@@ -134,6 +135,7 @@ class Dataset:
     boxes: pd.DataFrame
     files: pd.DataFrame
     issues: list[Issue] = field(default_factory=list)
+    format: str = "yolo"
 
     @property
     def class_names(self) -> list[str]:

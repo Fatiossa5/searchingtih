@@ -75,6 +75,7 @@ class DatasetsPage(QWidget):
             if source == "inferred":
                 source = self.t("gui.datasets.source_inferred")
             text += "<br>" + html.escape(self.t("gui.datasets.classes", count=result.dataset.num_classes, source=source))
+            text += "<br>" + html.escape(self.t("gui.datasets.format", format=self.t(f"format.{result.dataset.format}")))
             summary = result.distribution.split_summary
             self.splits.fill([self.t("report.col.split"), self.t("report.col.images"), self.t("report.col.background"),
                               self.t("report.col.objects")],

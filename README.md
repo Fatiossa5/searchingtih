@@ -2,7 +2,7 @@
 
 **Türkçe** | [English](README.en.md)
 
-YOLO nesne tespiti veri setlerini **yalnızca etiket dosyalarını okuyarak** analiz eden, doğrulayan ve
+Nesne tespiti veri setlerini (YOLO, COCO, Pascal VOC, CreateML, CSV, TFRecord) **yalnızca etiket dosyalarını okuyarak** analiz eden, doğrulayan ve
 gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 
 **[⬇ Windows uygulamasını indir](https://github.com/Fatiossa5/searchingtih/releases/latest)** — Python kurulumu gerekmez.
@@ -26,8 +26,8 @@ gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 Searchingtih eğitimden önce veri setindeki sorunları (bozuk etiketler, sınıf dengesizliği, split'ler arası
 sızıntı, küçük nesneler, konum yanlılığı vb.) bulmak için tasarlanmıştır.
 
-- Okunan dosyalar yalnızca şunlardır: etiket `.txt` dosyaları, `classes.txt` ve `data.yaml`
-  (`data.yml`, `dataset.yaml`, `dataset.yml` de kabul edilir).
+- Okunan dosyalar yalnızca şunlardır: etiket/açıklama dosyaları (bkz. [Desteklenen etiket formatları](#desteklenen-etiket-formatları)),
+  `classes.txt` ve `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` de kabul edilir).
 - **Görsel dosyaları asla açılmaz.** Görsellerden yalnızca *dosya adları* klasör listesinden alınır
   (etiketi olmayan görseli / görseli olmayan etiketi bulmak için); bu da kapatılabilir
   (`--no-image-check` veya ayarlar).
@@ -59,6 +59,27 @@ veri_seti/                         veri_seti/
 - Split klasöründe `labels/` yoksa etiketler doğrudan split klasöründe aranır; iki yerleşim karışık da olabilir.
 - Sınıf adları önceliği: `classes.txt` → `data.yaml` içindeki `names` (liste veya `{id: ad}` sözlüğü) →
   hiçbiri yoksa etiketlerden çıkarılır (`class_0`, `class_1` … yer tutucu adlarla).
+
+## Desteklenen etiket formatları
+
+Format otomatik algılanır. Veri setinde YOLO `.txt` etiketi varsa YOLO kullanılır; yoksa aşağıdaki formatlar
+sırayla aranır. Hepsi içeride YOLO koordinatlarına (normalize merkez/boyut) çevrilir, böylece tüm analizler,
+algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setleri sayfasında ve raporda yazar.
+
+| Format | Dosyalar | Not |
+|---|---|---|
+| YOLO | `labels/*.txt`, `data.yaml` / `classes.txt` | Yerel format |
+| Pascal VOC | Görsel başına bir `.xml` (split klasöründe ya da `annotations/` içinde) | Sınıf adları XML'den; `classes.txt` varsa sırası ondan alınır |
+| COCO | `_annotations.coco.json` (split başına bir `.json`) | Sınıf adları `categories` içinden; Roboflow'un boş üst kategori girdisi atlanır |
+| CreateML | `_annotations.createml.json` | Dosyada görsel boyutu yok; kutular varsayılan **640×640** ile ölçeklenir (`load.createml_image_size` ayarı) ve uyarı verilir |
+| TensorFlow CSV | `_annotations.csv` (`filename,width,height,class,xmin,ymin,xmax,ymax`) | Sınıfı boş satır = arka plan görseli |
+| TFRecord | `*.tfrecord` + `*label_map.pbtxt` | Kayıtlardaki gömülü görsel baytları çözülmez, yalnızca etiket alanları okunur |
+
+- Split klasör yapısı YOLO ile aynıdır (`train/`, `valid/`, `test/`); Roboflow dışa aktarımları doğrudan açılır.
+- Çok görselli dosyalarda (COCO, CreateML, CSV, TFRecord) bulgular görsel adı ve görseldeki nesne sırasıyla gösterilir;
+  okunamayan kayıtlar dosya adı ve kayıt/satır numarasıyla listelenir.
+- XML dosyaları `DOCTYPE`/`ENTITY` içeriyorsa güvenlik gereği okunmaz; çok görselli dosyalar için boyut sınırı
+  `load.max_annotation_file_bytes` ayarıdır (varsayılan 1 GB).
 
 ## Özellikler
 
@@ -288,6 +309,9 @@ bunları `i18n` ile çevirir.
   **640×640 varsayılır**; raporda bu varsayım belirtilir.
 - **Öneriler kural tabanlıdır:** model/parametre önerileri bir başlangıç noktasıdır; eğitim sonuçlarına
   göre doğrulanmalıdır.
+- **Yalnızca nesne tespiti (kutu) etiketleri:** anlamsal segmentasyon maskeleri (`.png`) görsel dosyası olduğu için
+  okunmaz; sınıflandırma (klasör yapısı) ve OCR (PaddleOCR) veri setleri kutu içermediğinden bu analizlerin kapsamı
+  dışındadır.
 - **PDF rapor yok**; yalnızca HTML rapor üretilir.
 - **Windows Defender:** bir klasör ilk kez okunurken gerçek zamanlı tarama çok sayıda küçük etiket dosyası
   nedeniyle analizi belirgin biçimde yavaşlatabilir; sonraki çalıştırmalar daha hızlıdır.

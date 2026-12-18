@@ -72,6 +72,21 @@ def decode_bytes(data: bytes) -> DecodedText:
     return DecodedText(data.decode(FALLBACK_ENCODINGS[-1]), FALLBACK_ENCODINGS[-1])
 
 
+def read_bytes(path: Path, max_bytes: int) -> bytes:
+    """Read a regular file with a size guard (see :func:`read_text` for the raised errors)."""
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"not a regular file: {path.name}")
+        if info.st_size > max_bytes:
+            raise FileTooLargeError
+        # Size the buffer from fstat: read(max_bytes + 1) would allocate ~max_bytes for every tiny file.
+        data = handle.read(info.st_size + 1)
+    if len(data) > max_bytes:  # the file grew after fstat
+        raise FileTooLargeError
+    return data
+
+
 def read_text(path: Path, max_bytes: int) -> DecodedText:
     """Read and decode a regular text file with a size guard.
 
@@ -87,20 +102,11 @@ def read_text(path: Path, max_bytes: int) -> DecodedText:
         BinaryFileError: If the file looks binary.
         OSError: If the file cannot be read or is not a regular file (FIFO, device, …).
     """
-    with path.open("rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"not a regular file: {path.name}")
-        if info.st_size > max_bytes:
-            raise FileTooLargeError
-        # Size the buffer from fstat: read(max_bytes + 1) would allocate ~max_bytes for every tiny file.
-        data = handle.read(info.st_size + 1)
-    if len(data) > max_bytes:  # the file grew after fstat
-        raise FileTooLargeError
-    return decode_bytes(data)
+    return decode_bytes(read_bytes(path, max_bytes))
 
 
-def read_text_or_issue(path: Path, max_bytes: int, split: str | None, file: str) -> DecodedText | Issue:
+def read_text_or_issue(path: Path, max_bytes: int, split: str | None, file: str,
+                       binary: bool = False) -> DecodedText | bytes | Issue:
     """Like :func:`read_text`, but converts every failure into an :class:`Issue`.
 
     Args:
@@ -108,12 +114,13 @@ def read_text_or_issue(path: Path, max_bytes: int, split: str | None, file: str)
         max_bytes: Maximum allowed size in bytes.
         split: Split name for the issue context (``None`` for dataset-level files).
         file: Display path of the file for the issue context.
+        binary: Return the raw bytes instead of decoded text.
 
     Returns:
         The decoded content, or an ``ERROR`` issue describing why it could not be read.
     """
     try:
-        return read_text(path, max_bytes)
+        return read_bytes(path, max_bytes) if binary else read_text(path, max_bytes)
     except FileTooLargeError:
         return Issue("file_too_large", Severity.ERROR, split=split, file=file, params={"limit": max_bytes})
     except BinaryFileError:

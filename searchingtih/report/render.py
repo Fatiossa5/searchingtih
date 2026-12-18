@@ -16,6 +16,7 @@ from markupsafe import Markup
 
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.fileio import write_atomic
+from searchingtih.core.formats import YOLO
 from searchingtih.core.issues import Issue
 from searchingtih.core.models import TOTAL
 from searchingtih.core.pipeline import AnalysisResult
@@ -121,6 +122,8 @@ class _Builder:
     def assumptions(self) -> list[str]:
         r, g = self.r, self.r.geometry
         items = []
+        if r.dataset.format != YOLO:
+            items.append(self.t("report.assume.format", format=self.t(f"format.{r.dataset.format}")))
         if g.resolution_assumed:
             items.append(self.t("report.assume.resolution_default", width=g.image_width, height=g.image_height))
         else:

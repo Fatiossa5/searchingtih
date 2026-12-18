@@ -1,7 +1,11 @@
-"""Load a YOLO dataset from disk into a :class:`~searchingtih.core.models.Dataset`.
+"""Load a detection dataset from disk into a :class:`~searchingtih.core.models.Dataset`.
 
-Steps: validate the root → discover splits → read class names → parse every label file
-→ match label/image *names* (optional) → infer class names if no class file exists.
+Steps: validate the root → discover splits and the annotation format → read class names → parse
+every annotation file → match label/image *names* (optional) → infer class names if none are known.
+
+YOLO ``.txt`` labels are the native format. When a dataset has none, Pascal VOC, COCO/CreateML,
+CSV and TFRecord annotations are looked for (see :mod:`searchingtih.core.formats`) and converted
+to the same normalized box table, so every analysis works on them unchanged.
 """
 
 from __future__ import annotations
@@ -14,7 +18,8 @@ from pathlib import Path
 import pandas as pd
 
 from searchingtih.core.class_names import INFERRED_SOURCE, placeholder_name, read_class_names
-from searchingtih.core.discovery import discover_splits
+from searchingtih.core import formats
+from searchingtih.core.discovery import discover_splits, walk_files
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.issues import Issue, Severity
 from searchingtih.core.models import (BOX_SCHEMA, FILE_SCHEMA, ClassInfo, Dataset, SplitLayout,
@@ -65,6 +70,12 @@ class _Collector:
         self.boxes["y_center"].extend(ys)
         self.boxes["width"].extend(ws)
         self.boxes["height"].extend(hs)
+
+    def add_record(self, split: str, record: formats.ImageRecord, class_ids: list[int], encoding: str) -> None:
+        """Append one image read from a non-YOLO annotation file."""
+        parsed = ParsedLabelFile(lines=record.lines, class_ids=class_ids, coords=record.coords,
+                                 n_bad_lines=record.n_bad, is_empty=record.is_empty)
+        self.add_file(split, record.file, record.key, parsed, encoding)
 
     def frames(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Return ``(boxes, files)`` DataFrames with schema dtypes."""
@@ -129,6 +140,116 @@ def _parse_split(layout: SplitLayout, root: Path, options: LoadOptions, collecto
         collector.add_file(layout.name, rel, key, parsed, decoded.encoding)
 
 
+def _discover(root: Path, options: LoadOptions, issues: list[Issue]) -> tuple[str, dict[str, SplitLayout]]:
+    """Find the splits and the annotation format.
+
+    YOLO ``.txt`` labels win whenever any exist (unchanged behaviour); otherwise the other formats
+    are tried in :data:`formats.FORMAT_EXTENSIONS` order and the first one with files is used.
+    """
+    yolo_issues: list[Issue] = []
+    layouts = discover_splits(root, options.check_image_names, yolo_issues, options.max_dir_depth)
+    if not layouts or any(layout.label_files for layout in layouts.values()):
+        issues.extend(yolo_issues)
+        return formats.YOLO, layouts
+    for fmt, extensions in formats.FORMAT_EXTENSIONS.items():
+        trial: list[Issue] = []
+        found = discover_splits(root, options.check_image_names, trial, options.max_dir_depth, extensions)
+        if any(layout.label_files for layout in found.values()):
+            issues.extend(trial)
+            return fmt, found
+    issues.extend(yolo_issues)
+    return formats.YOLO, layouts
+
+
+def _label_map(layout: SplitLayout, root: Path, options: LoadOptions, issues: list[Issue]) -> dict[int, str]:
+    """TFRecord class names from ``*.pbtxt`` next to the records, or in the dataset root."""
+    suffix = frozenset({formats.LABEL_MAP_SUFFIX})
+    candidates = walk_files(layout.labels_dir, root, suffix, [], 1) + walk_files(root, root, suffix, [], 0)
+    for path in candidates:
+        decoded = read_text_or_issue(path, options.max_metadata_bytes, layout.name, path.relative_to(root).as_posix())
+        if isinstance(decoded, Issue):
+            issues.append(decoded)
+            continue
+        names = formats.parse_label_map(decoded.text, options.max_class_name_chars)
+        if names:
+            return names
+    return {}
+
+
+def _read_annotations(fmt: str, layout: SplitLayout, root: Path, options: LoadOptions, issues: list[Issue],
+                      tick: Callable[[], None]) -> tuple[list[formats.ImageRecord], list[str], str, str]:
+    """Read all annotation files of one split.
+
+    Returns:
+        ``(records, declared_class_names, detected_format, first_file_name)``.
+    """
+    records: list[formats.ImageRecord] = []
+    declared: list[str] = []
+    detected, first = fmt, ""
+    label_map = _label_map(layout, root, options, issues) if fmt == formats.TFRECORD else {}
+    limit = options.max_label_file_bytes if fmt == formats.VOC else options.max_annotation_file_bytes
+    for path in layout.label_files:
+        tick()
+        rel = path.relative_to(root).as_posix()
+        prefix = path.parent.relative_to(root).as_posix()
+        prefix = "" if prefix == "." else prefix
+        raw = read_text_or_issue(path, limit, layout.name, rel, binary=fmt == formats.TFRECORD)
+        if isinstance(raw, Issue):
+            issues.append(raw)
+            continue
+        chars, max_issues = options.max_class_name_chars, options.max_issues_per_file
+        if fmt == formats.VOC:
+            key = path.relative_to(layout.labels_dir).with_suffix("").as_posix()
+            result = formats.read_voc(raw.text, layout.name, rel, key, chars, max_issues)
+        elif fmt == formats.COCO:
+            size = (options.createml_image_size, options.createml_image_size)
+            result = formats.read_json(raw.text, layout.name, rel, prefix, chars, max_issues, size)
+        elif fmt == formats.CSV:
+            result = formats.read_csv(raw.text, layout.name, rel, prefix, chars, max_issues)
+        else:
+            result = formats.read_tfrecord(raw, layout.name, rel, prefix, label_map, chars, max_issues)
+        issues.extend(result.issues)
+        encoding = "binary" if isinstance(raw, bytes) else raw.encoding
+        for record in result.records:
+            record.encoding = encoding
+        if result.format:
+            detected = result.format
+            first = first or path.name
+        records.extend(result.records)
+        declared.extend(n for n in result.categories if n not in declared)
+    return records, declared, detected, first
+
+
+def _load_annotations(fmt: str, layouts: dict[str, SplitLayout], root: Path, options: LoadOptions,
+                      class_info: ClassInfo | None, collector: _Collector, issues: list[Issue],
+                      tick: Callable[[], None]) -> tuple[ClassInfo, str]:
+    """Read every split of a non-YOLO dataset and map class names to ids.
+
+    Class order: names from ``classes.txt``/``data.yaml`` if present, else the names the files
+    declare (COCO categories, TFRecord label map), then any further names alphabetically.
+    """
+    per_split: list[tuple[str, list[formats.ImageRecord]]] = []
+    declared: list[str] = []
+    detected, first = fmt, ""
+    for layout in layouts.values():
+        records, names, found, name = _read_annotations(fmt, layout, root, options, issues, tick)
+        per_split.append((layout.name, records))
+        declared.extend(n for n in names if n not in declared)
+        if name and not first:
+            detected, first = found, name
+    base = list(class_info.names) if class_info is not None else declared
+    seen = set(base)
+    extra = sorted({n for _, records in per_split for r in records for n in r.names} - seen)
+    names = base + extra
+    index = {name: i for i, name in enumerate(names)}
+    for split, records in per_split:
+        for record in records:
+            collector.add_record(split, record, [index[n] for n in record.names], record.encoding)
+    source = class_info.source if class_info is not None else ("*" + Path(first).suffix if detected == formats.VOC
+                                                               else first or detected)
+    return ClassInfo(names, source), detected
+
+
 def _normalize_key(key: str) -> str:
     """Case-fold keys on case-insensitive file systems (Windows)."""
     return key.casefold() if os.name == "nt" else key
@@ -191,7 +312,7 @@ def _infer_classes(boxes: pd.DataFrame, issues: list[Issue]) -> ClassInfo:
 
 def load_dataset(path: str | Path, options: LoadOptions | None = None,
                  progress: ProgressCallback | None = None, should_cancel: CancelCheck | None = None) -> Dataset:
-    """Load a YOLO dataset by reading only metadata and label files.
+    """Load a detection dataset by reading only metadata and annotation files.
 
     Args:
         path: Dataset root folder.
@@ -210,7 +331,7 @@ def load_dataset(path: str | Path, options: LoadOptions | None = None,
     root = _resolve_root(path)
     issues: list[Issue] = []
 
-    layouts = discover_splits(root, options.check_image_names, issues, options.max_dir_depth)
+    fmt, layouts = _discover(root, options, issues)
     if not layouts:
         raise SearchingtihError("no_splits_found", path=str(root))
     class_info = read_class_names(root, options.max_metadata_bytes, issues, options.max_class_id,
@@ -228,8 +349,11 @@ def load_dataset(path: str | Path, options: LoadOptions | None = None,
             progress(done, total)
 
     collector = _Collector()
-    for layout in layouts.values():
-        _parse_split(layout, root, options, collector, issues, tick)
+    if fmt == formats.YOLO:
+        for layout in layouts.values():
+            _parse_split(layout, root, options, collector, issues, tick)
+    else:
+        class_info, fmt = _load_annotations(fmt, layouts, root, options, class_info, collector, issues, tick)
 
     boxes, files = collector.frames()
     if options.check_image_names:
@@ -238,4 +362,4 @@ def load_dataset(path: str | Path, options: LoadOptions | None = None,
         class_info = _infer_classes(boxes, issues)
 
     return Dataset(root=root, name=root.name, classes=class_info, splits=layouts,
-                   boxes=boxes, files=files, issues=issues)
+                   boxes=boxes, files=files, issues=issues, format=fmt)

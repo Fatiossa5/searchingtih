@@ -22,7 +22,7 @@ from searchingtih import __version__
 from searchingtih.core.algorithms import is_available, list_algorithms
 from searchingtih.core.config import AlgorithmSelection, AnalysisConfig, load_config, save_config
 from searchingtih.core.errors import SearchingtihError
-from searchingtih.core.options import BALANCING_TARGETS, AdvisorOptions, GeometryOptions
+from searchingtih.core.options import BALANCING_TARGETS
 from searchingtih.core.progress import ProgressEvent
 from searchingtih.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, Translator
 

@@ -276,3 +276,67 @@ def test_full_analysis_runs_on_converted_formats(tmp_path: Path, fmt: str) -> No
     assert result.dataset.format == fmt
     assert result.distribution.class_boxes.loc[:, "all"].sum() == result.dataset.num_boxes
     assert result.recommendations
+
+
+# ----------------------------------------------------------------------------- hardening (security review)
+@pytest.mark.parametrize("name", ["/", ".", "./", "//", "../.."])
+def test_degenerate_image_names_are_bad_entries_not_crashes(tmp_path: Path, name: str) -> None:
+    """Image names that reduce to an empty path are reported, never raise."""
+    root = tmp_path / "coco"
+    (root / "train").mkdir(parents=True)
+    (root / "train" / "_annotations.coco.json").write_text(
+        json.dumps({"images": [{"id": 1, "file_name": name, "width": 10, "height": 10}], "annotations": [],
+                    "categories": []}), "utf-8")
+
+    ds = load_dataset(root, LoadOptions(check_image_names=False))
+
+    assert ds.num_label_files == 0 and "bad_annotation" in _codes(ds)
+
+
+def test_display_paths_are_normalized(tmp_path: Path) -> None:
+    """``..``, drive letters and backslashes never appear in displayed image paths."""
+    root = tmp_path / "csv"
+    (root / "train").mkdir(parents=True)
+    (root / "train" / "_annotations.csv").write_text(
+        "filename,width,height,class,xmin,ymin,xmax,ymax\n"
+        "../../etc/passwd,10,10,a,0,0,5,5\nC:\\Windows\\x.jpg,10,10,a,0,0,5,5\n", "utf-8")
+
+    ds = load_dataset(root, LoadOptions(check_image_names=False))
+
+    assert sorted(ds.files["file"]) == ["train/Windows/x.jpg", "train/etc/passwd"]
+
+
+def test_label_map_parsing_is_linear() -> None:
+    """A pathological label map (no closing braces) is parsed quickly (no ReDoS)."""
+    import time
+
+    start = time.perf_counter()
+    assert formats.parse_label_map("item{" * 200_000, 256) == {}
+    assert time.perf_counter() - start < 2.0
+
+
+def test_class_count_is_capped(tmp_path: Path) -> None:
+    """Distinct class names beyond max_class_id + 1 are dropped and reported."""
+    root = tmp_path / "csv"
+    (root / "train").mkdir(parents=True)
+    rows = "".join(f"a.jpg,10,10,c{i:03d},0,0,5,5\n" for i in range(5))
+    (root / "train" / "_annotations.csv").write_text("filename,width,height,class,xmin,ymin,xmax,ymax\n" + rows, "utf-8")
+
+    ds = load_dataset(root, LoadOptions(check_image_names=False, max_class_id=2))
+
+    assert ds.class_names == ["c000", "c001", "c002"] and ds.num_boxes == 3
+    assert "too_many_classes" in _codes(ds) and int(ds.files["n_bad_lines"].sum()) == 2
+
+
+def test_lone_surrogates_in_names_are_replaced(tmp_path: Path) -> None:
+    """Invalid UTF-16 surrogates in class names cannot break report rendering."""
+    root = tmp_path / "coco"
+    (root / "train").mkdir(parents=True)
+    (root / "train" / "_annotations.coco.json").write_text(
+        '{"images": [{"id": 1, "file_name": "a.jpg", "width": 10, "height": 10}],'
+        ' "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 5, 5]}],'
+        ' "categories": [{"id": 1, "name": "cat\\ud800"}]}', "utf-8")
+
+    ds = load_dataset(root, LoadOptions(check_image_names=False))
+
+    assert ds.class_names == ["cat?"]

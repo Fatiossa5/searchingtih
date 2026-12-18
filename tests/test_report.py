@@ -13,7 +13,7 @@ from searchingtih.cli import main
 from searchingtih.core.config import AlgorithmSelection, AnalysisConfig
 from searchingtih.core.pipeline import run_analysis
 from searchingtih.report.render import render_html, write_report
-from tests.fixtures.synthetic import DatasetSpec, box_line, random_split
+from tests.fixtures.synthetic import DatasetSpec, random_split
 
 SECTIONS = ("summary", "recommendations", "model", "distribution", "geometry", "validation", "leakage", "algorithms")
 

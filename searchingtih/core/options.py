@@ -53,12 +53,14 @@ class LoadOptions:
         check_image_names: Compare label and image file *names* to find orphans.
         max_label_file_bytes: Label files larger than this are skipped and reported.
         max_annotation_file_bytes: Size limit for annotation files that hold many images
-            (COCO/CreateML JSON, CSV, TFRecord); larger files are skipped and reported.
+            (COCO/CreateML JSON, CSV, TFRecord); larger files are skipped and reported. Parsing
+            needs roughly 10× the file size in memory, hence the 2 GB ceiling.
         createml_image_size: Square image size (pixels) assumed for CreateML JSON, which stores
             pixel boxes without the image size (images are never opened to measure them).
         max_metadata_bytes: Size limit for ``classes.txt`` / ``data.yaml``.
         max_class_id: Largest accepted class id; larger ids are format errors. Guards against
-            absurd ids exhausting memory when class names must be inferred.
+            absurd ids exhausting memory when class names must be inferred. For non-YOLO formats
+            at most ``max_class_id + 1`` distinct class names are kept.
         max_class_name_chars: Class names are truncated to this length.
         max_issues_per_file: Per-line issues recorded per label file; the rest are summarized.
         max_dir_depth: Maximum folder nesting below a split folder.
@@ -69,7 +71,7 @@ class LoadOptions:
 
     check_image_names: bool = True
     max_label_file_bytes: int = 5_000_000
-    max_annotation_file_bytes: int = 1_000_000_000
+    max_annotation_file_bytes: int = 512_000_000
     createml_image_size: int = 640
     max_metadata_bytes: int = 1_000_000
     max_class_id: int = 100_000
@@ -83,7 +85,7 @@ class LoadOptions:
         if not isinstance(self.check_image_names, bool):
             raise SearchingtihError("invalid_option", name="check_image_names", value=repr(self.check_image_names))
         # Ceilings keep a settings file from switching the size/DoS guards off.
-        for name, ceiling in (("max_label_file_bytes", 1 << 30), ("max_annotation_file_bytes", 8 << 30),
+        for name, ceiling in (("max_label_file_bytes", 1 << 30), ("max_annotation_file_bytes", 2 << 30),
                               ("createml_image_size", 100_000), ("max_metadata_bytes", 50 << 20),
                               ("max_class_id", 1_000_000), ("max_class_name_chars", 4096),
                               ("progress_every", 1_000_000)):

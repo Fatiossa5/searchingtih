@@ -137,11 +137,20 @@ def _number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _clean(text: str) -> str:
+    """Replace lone surrogates (invalid in UTF-8; they break chart rendering) with ``?``."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _name(value: object, max_chars: int) -> str | None:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
-    text = " ".join(str(value).split())
+    text = " ".join(_clean(str(value)).split())
     return text[:max_chars] if text else None
+
+
+def _valid_size(width: float | None, height: float | None) -> bool:
+    return width is not None and height is not None and width > 0 and height > 0
 
 
 def _corners_to_yolo(xmin: float, ymin: float, xmax: float, ymax: float, width: float, height: float
@@ -150,11 +159,25 @@ def _corners_to_yolo(xmin: float, ymin: float, xmax: float, ymax: float, width: 
     return ((xmin + xmax) / 2 / width, (ymin + ymax) / 2 / height, (xmax - xmin) / width, (ymax - ymin) / height)
 
 
+def _image_path(file_name: str) -> str:
+    """Image reference → clean relative POSIX path (no drive, ``.``/``..`` or leading ``/``)."""
+    parts = _clean(file_name).replace("\\", "/").split("/")
+    return "/".join(p for p in parts if p not in ("", ".", "..") and not p.endswith(":"))
+
+
 def image_key(file_name: str) -> str:
-    """Image reference → matching key (POSIX path without extension, no leading ``./``)."""
-    path = PurePosixPath(file_name.replace("\\", "/").lstrip("/"))
-    parts = [p for p in path.with_suffix("").parts if p not in (".", "..")]
-    return "/".join(parts)
+    """Image reference → matching key (clean relative path without extension); ``""`` if nothing is left."""
+    path = _image_path(file_name)
+    suffix = PurePosixPath(path).suffix if path else ""
+    return path[:-len(suffix)] if suffix else path
+
+
+def _image_record(prefix: str, file_name: object) -> ImageRecord | None:
+    """Record for an image reference, or ``None`` if the reference is not a usable path."""
+    if not isinstance(file_name, str) or not image_key(file_name):
+        return None
+    path = _image_path(file_name)
+    return ImageRecord(key=image_key(file_name), file=f"{prefix}/{path}" if prefix else path)
 
 
 def _invalid(split: str, file: str, fmt: str, reason: object) -> Issue:
@@ -190,7 +213,7 @@ def read_voc(text: str, split: str, file: str, key: str, max_chars: int, max_iss
     for number, obj in enumerate(root.iter("object"), start=1):
         name = _name(obj.findtext("name"), max_chars)
         corners = [_number(obj.findtext(f"bndbox/{tag}")) for tag in ("xmin", "ymin", "xmax", "ymax")]
-        if name is None or None in corners or not width or not height or width <= 0 or height <= 0:
+        if name is None or None in corners or not _valid_size(width, height):
             record.n_bad += 1
             bad.add(number, {"name": obj.findtext("name"), "bndbox": corners, "size": [width, height]})
             continue
@@ -236,15 +259,12 @@ def _is_id(value: object) -> bool:
     return isinstance(value, (int, str)) and not isinstance(value, bool)
 
 
-def _display(prefix: str, name: str) -> str:
-    return f"{prefix}/{name}" if prefix else name
-
-
 def _coco_categories(data: dict[str, Any], max_chars: int) -> dict[int, str]:
     """``{category_id: name}``; Roboflow's unused super-category placeholder is dropped."""
     categories: dict[int, str] = {}
     supers: set[str] = set()
-    for cat in data.get("categories") or []:
+    raw = data.get("categories")
+    for cat in raw if isinstance(raw, list) else []:
         if not isinstance(cat, dict):
             continue
         cid, name = cat.get("id"), _name(cat.get("name"), max_chars)
@@ -265,12 +285,11 @@ def _read_coco(data: dict[str, Any], split: str, file: str, prefix: str, max_cha
     bad = _Bad(split, file, max_issues, result.issues)
     images: dict[object, tuple[ImageRecord, float | None, float | None]] = {}
     for number, image in enumerate(data["images"], start=1):
-        name = image.get("file_name") if isinstance(image, dict) else None
-        if not isinstance(name, str) or not name.strip() or not _is_id(image.get("id")):
+        record = _image_record(prefix, image.get("file_name")) if isinstance(image, dict) else None
+        if record is None or not _is_id(image.get("id")) or image["id"] in images:  # duplicate ids too
             bad.add(number, image)
             continue
-        record = ImageRecord(key=image_key(name), file=_display(prefix, image_key(name) + PurePosixPath(name).suffix))
-        images.setdefault(image["id"], (record, _number(image.get("width")), _number(image.get("height"))))
+        images[image["id"]] = (record, _number(image.get("width")), _number(image.get("height")))
     counters: dict[object, int] = {}
     for number, ann in enumerate(data["annotations"], start=1):
         entry = images.get(ann.get("image_id")) if isinstance(ann, dict) and _is_id(ann.get("image_id")) else None
@@ -283,7 +302,7 @@ def _read_coco(data: dict[str, Any], split: str, file: str, prefix: str, max_cha
         values = [_number(v) for v in bbox] if isinstance(bbox, list) and len(bbox) == 4 else [None]
         category = ann.get("category_id")
         name = categories.get(category) if _is_id(category) else None
-        if name is None or None in values or not width or not height or width <= 0 or height <= 0:
+        if name is None or None in values or not _valid_size(width, height):
             record.n_bad += 1
             bad.add(number, ann)
             continue
@@ -302,11 +321,10 @@ def _read_createml(data: list[dict[str, Any]], split: str, file: str, prefix: st
     bad = _Bad(split, file, max_issues, result.issues)
     width, height = size
     for number, item in enumerate(data, start=1):
-        name = item.get("image")
-        if not isinstance(name, str) or not name.strip():
+        record = _image_record(prefix, item.get("image"))
+        if record is None:
             bad.add(number, item)
             continue
-        record = ImageRecord(key=image_key(name), file=_display(prefix, name.replace("\\", "/").lstrip("/")))
         annotations = item.get("annotations") or []
         for position, ann in enumerate(annotations if isinstance(annotations, list) else [annotations], start=1):
             coords = ann.get("coordinates") if isinstance(ann, dict) else None
@@ -334,11 +352,22 @@ def read_csv(text: str, split: str, file: str, images_prefix: str, max_chars: in
     Rows with an empty class (and no box) mark background images.
     """
     result = ReadResult(format=CSV)
+    try:
+        _read_csv_rows(text, split, file, images_prefix, max_chars, max_issues, result)
+    except csv.Error as exc:  # e.g. a field over csv.field_size_limit (an unclosed quote)
+        result.records = []
+        result.issues.append(_invalid(split, file, "CSV", exc))
+    return result
+
+
+def _read_csv_rows(text: str, split: str, file: str, images_prefix: str, max_chars: int, max_issues: int,
+                   result: ReadResult) -> None:
     reader = csv.reader(io.StringIO(text))
     header = [h.strip().lower() for h in next(reader, [])]
     if not all(column in header for column in _CSV_COLUMNS):
+        result.format = ""
         result.issues.append(Issue("annotation_file_ignored", Severity.WARNING, split=split, file=file))
-        return result
+        return
     index = {column: header.index(column) for column in _CSV_COLUMNS}
     bad = _Bad(split, file, max_issues, result.issues)
     records: dict[str, ImageRecord] = {}
@@ -346,11 +375,11 @@ def read_csv(text: str, split: str, file: str, images_prefix: str, max_chars: in
         if not any(cell.strip() for cell in row):
             continue
         cell = {c: (row[i].strip() if i < len(row) else "") for c, i in index.items()}
-        if not cell["filename"]:
+        record = _image_record(images_prefix, cell["filename"])
+        if record is None:
             bad.add(line_no, ",".join(row))
             continue
-        key = image_key(cell["filename"])
-        record = records.setdefault(key, ImageRecord(key=key, file=_display(images_prefix, cell["filename"].lstrip("/"))))
+        record = records.setdefault(record.key, record)
         if not cell["class"] and not any(cell[c] for c in ("xmin", "ymin", "xmax", "ymax")):
             continue  # background image row
         name = _name(cell["class"], max_chars)
@@ -365,7 +394,6 @@ def read_csv(text: str, split: str, file: str, images_prefix: str, max_chars: in
         record.coords.append(_corners_to_yolo(xmin, ymin, xmax, ymax, width, height))
     bad.close()
     result.records = list(records.values())
-    return result
 
 
 # --------------------------------------------------------------------------- TFRecord
@@ -486,7 +514,7 @@ def _tfrecords(data: bytes) -> Iterator[tuple[int, int]]:
 def parse_label_map(text: str, max_chars: int) -> dict[int, str]:
     """Parse a TF ``label_map.pbtxt`` → ``{id: name}`` (``display_name`` used when ``name`` is missing)."""
     names: dict[int, str] = {}
-    for block in re.findall(r"item\s*\{([^}]*)\}", text):
+    for block in re.findall(r"item\s*\{([^{}]*)\}", text):  # [^{}] keeps the scan linear (no ReDoS)
         ident = re.search(r"\bid\s*:\s*(-?\d+)", block)
         name = re.search(r"\bname\s*:\s*['\"]([^'\"]*)['\"]", block) or \
             re.search(r"\bdisplay_name\s*:\s*['\"]([^'\"]*)['\"]", block)
@@ -505,14 +533,14 @@ def read_tfrecord(data: bytes, split: str, file: str, images_prefix: str, label_
     try:
         for number, (start, end) in enumerate(_tfrecords(data), start=1):
             feats = _example_features(view, start, end)
-            names = feats.get("image/filename") or [f"record_{number}"]
-            name = str(names[0]) or f"record_{number}"
-            record = ImageRecord(key=image_key(name), file=_display(images_prefix, name.lstrip("/")))
+            names = feats.get("image/filename") or [""]
+            record = (_image_record(images_prefix, str(names[0]))
+                      or ImageRecord(key=f"record_{number}", file=f"{file}#{number}"))
             boxes = [feats.get(f"image/object/bbox/{k}", []) for k in ("xmin", "ymin", "xmax", "ymax")]
             texts, labels = feats.get("image/object/class/text", []), feats.get("image/object/class/label", [])
             for position in range(max(len(b) for b in boxes)):
                 corners = [_number(b[position]) if position < len(b) else None for b in boxes]
-                label = texts[position] if position < len(texts) else None
+                label = texts[position] if position < len(texts) and texts[position] else None
                 if label is None and position < len(labels):
                     label = label_map.get(labels[position])  # type: ignore[arg-type]
                 class_name = _name(label, max_chars)

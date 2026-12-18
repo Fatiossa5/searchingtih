@@ -79,7 +79,7 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
 - Çok görselli dosyalarda (COCO, CreateML, CSV, TFRecord) bulgular görsel adı ve görseldeki nesne sırasıyla gösterilir;
   okunamayan kayıtlar dosya adı ve kayıt/satır numarasıyla listelenir.
 - XML dosyaları `DOCTYPE`/`ENTITY` içeriyorsa güvenlik gereği okunmaz; çok görselli dosyalar için boyut sınırı
-  `load.max_annotation_file_bytes` ayarıdır (varsayılan 1 GB).
+  `load.max_annotation_file_bytes` ayarıdır (varsayılan 512 MB, en fazla 2 GB).
 
 ## Özellikler
 

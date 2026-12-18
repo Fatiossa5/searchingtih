@@ -79,7 +79,7 @@ analysis, algorithm and the report work the same way. The format used is shown o
 - For multi-image files (COCO, CreateML, CSV, TFRecord), findings show the image name and the object's position in
   that image; unreadable entries are listed with the file name and entry/row number.
 - XML files containing `DOCTYPE`/`ENTITY` are rejected for safety; the size limit for multi-image files is the
-  `load.max_annotation_file_bytes` setting (default 1 GB).
+  `load.max_annotation_file_bytes` setting (default 512 MB, at most 2 GB).
 
 ## Features
 

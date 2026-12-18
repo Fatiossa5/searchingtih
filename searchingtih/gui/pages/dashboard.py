@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QFormLayout, QGridLayout, QHBoxLayout,
                                QWidget)
 
 from searchingtih.core.algorithms import get_algorithm, list_algorithms
-from searchingtih.core.options import BALANCING_TARGETS, AdvisorOptions, GeometryOptions
+from searchingtih.core.options import BALANCING_TARGETS
 from searchingtih.gui.state import AppState
 from searchingtih.gui.widgets.algorithms import AlgorithmCard, ParamForm
 from searchingtih.gui.widgets.common import panel

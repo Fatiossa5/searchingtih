@@ -71,11 +71,11 @@ class _Collector:
         self.boxes["width"].extend(ws)
         self.boxes["height"].extend(hs)
 
-    def add_record(self, split: str, record: formats.ImageRecord, class_ids: list[int], encoding: str) -> None:
+    def add_record(self, split: str, record: formats.ImageRecord, class_ids: list[int]) -> None:
         """Append one image read from a non-YOLO annotation file."""
         parsed = ParsedLabelFile(lines=record.lines, class_ids=class_ids, coords=record.coords,
                                  n_bad_lines=record.n_bad, is_empty=record.is_empty)
-        self.add_file(split, record.file, record.key, parsed, encoding)
+        self.add_file(split, record.file, record.key, parsed, record.encoding)
 
     def frames(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Return ``(boxes, files)`` DataFrames with schema dtypes."""
@@ -144,7 +144,8 @@ def _discover(root: Path, options: LoadOptions, issues: list[Issue]) -> tuple[st
     """Find the splits and the annotation format.
 
     YOLO ``.txt`` labels win whenever any exist (unchanged behaviour); otherwise the other formats
-    are tried in :data:`formats.FORMAT_EXTENSIONS` order and the first one with files is used.
+    are tried in :data:`formats.FORMAT_EXTENSIONS` order (without listing images) and the first one
+    with files is discovered once more with the caller's image-name setting.
     """
     yolo_issues: list[Issue] = []
     layouts = discover_splits(root, options.check_image_names, yolo_issues, options.max_dir_depth)
@@ -152,11 +153,10 @@ def _discover(root: Path, options: LoadOptions, issues: list[Issue]) -> tuple[st
         issues.extend(yolo_issues)
         return formats.YOLO, layouts
     for fmt, extensions in formats.FORMAT_EXTENSIONS.items():
-        trial: list[Issue] = []
-        found = discover_splits(root, options.check_image_names, trial, options.max_dir_depth, extensions)
+        found = discover_splits(root, False, [], options.max_dir_depth, extensions)
         if any(layout.label_files for layout in found.values()):
-            issues.extend(trial)
-            return fmt, found
+            check_images = options.check_image_names and fmt != formats.TFRECORD  # images live in the records
+            return fmt, discover_splits(root, check_images, issues, options.max_dir_depth, extensions)
     issues.extend(yolo_issues)
     return formats.YOLO, layouts
 
@@ -164,7 +164,7 @@ def _discover(root: Path, options: LoadOptions, issues: list[Issue]) -> tuple[st
 def _label_map(layout: SplitLayout, root: Path, options: LoadOptions, issues: list[Issue]) -> dict[int, str]:
     """TFRecord class names from ``*.pbtxt`` next to the records, or in the dataset root."""
     suffix = frozenset({formats.LABEL_MAP_SUFFIX})
-    candidates = walk_files(layout.labels_dir, root, suffix, [], 1) + walk_files(root, root, suffix, [], 0)
+    candidates = walk_files(layout.labels_dir, root, suffix, issues, 1) + walk_files(root, root, suffix, [], 0)
     for path in candidates:
         decoded = read_text_or_issue(path, options.max_metadata_bytes, layout.name, path.relative_to(root).as_posix())
         if isinstance(decoded, Issue):
@@ -176,28 +176,18 @@ def _label_map(layout: SplitLayout, root: Path, options: LoadOptions, issues: li
     return {}
 
 
-def _read_annotations(fmt: str, layout: SplitLayout, root: Path, options: LoadOptions, issues: list[Issue],
-                      tick: Callable[[], None]) -> tuple[list[formats.ImageRecord], list[str], str, str]:
-    """Read all annotation files of one split.
-
-    Returns:
-        ``(records, declared_class_names, detected_format, first_file_name)``.
-    """
-    records: list[formats.ImageRecord] = []
-    declared: list[str] = []
-    detected, first = fmt, ""
-    label_map = _label_map(layout, root, options, issues) if fmt == formats.TFRECORD else {}
+def _read_file(fmt: str, path: Path, layout: SplitLayout, root: Path, options: LoadOptions,
+               label_map: dict[int, str]) -> formats.ReadResult | Issue:
+    """Read one annotation file; any malformed content becomes an issue, never a crash."""
+    rel = path.relative_to(root).as_posix()
     limit = options.max_label_file_bytes if fmt == formats.VOC else options.max_annotation_file_bytes
-    for path in layout.label_files:
-        tick()
-        rel = path.relative_to(root).as_posix()
-        prefix = path.parent.relative_to(root).as_posix()
-        prefix = "" if prefix == "." else prefix
-        raw = read_text_or_issue(path, limit, layout.name, rel, binary=fmt == formats.TFRECORD)
-        if isinstance(raw, Issue):
-            issues.append(raw)
-            continue
-        chars, max_issues = options.max_class_name_chars, options.max_issues_per_file
+    raw = read_text_or_issue(path, limit, layout.name, rel, binary=fmt == formats.TFRECORD)
+    if isinstance(raw, Issue):
+        return raw
+    prefix = path.parent.relative_to(root).as_posix()
+    prefix = "" if prefix == "." else prefix
+    chars, max_issues = options.max_class_name_chars, options.max_issues_per_file
+    try:
         if fmt == formats.VOC:
             key = path.relative_to(layout.labels_dir).with_suffix("").as_posix()
             result = formats.read_voc(raw.text, layout.name, rel, key, chars, max_issues)
@@ -208,16 +198,30 @@ def _read_annotations(fmt: str, layout: SplitLayout, root: Path, options: LoadOp
             result = formats.read_csv(raw.text, layout.name, rel, prefix, chars, max_issues)
         else:
             result = formats.read_tfrecord(raw, layout.name, rel, prefix, label_map, chars, max_issues)
-        issues.extend(result.issues)
-        encoding = "binary" if isinstance(raw, bytes) else raw.encoding
-        for record in result.records:
-            record.encoding = encoding
-        if result.format:
-            detected = result.format
-            first = first or path.name
-        records.extend(result.records)
-        declared.extend(n for n in result.categories if n not in declared)
-    return records, declared, detected, first
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError) as exc:
+        # Safety net: the readers validate what they use, but one odd file must not stop the analysis.
+        return Issue("annotation_file_invalid", Severity.ERROR, split=layout.name, file=rel,
+                     params={"format": fmt, "reason": f"{type(exc).__name__}: {exc}"[:120]})
+    encoding = "binary" if isinstance(raw, bytes) else raw.encoding
+    for record in result.records:
+        record.encoding = encoding
+    return result
+
+
+def _cap_classes(names: list[str], records: list[formats.ImageRecord], limit: int, issues: list[Issue]) -> list[str]:
+    """Keep at most ``limit`` classes; boxes of further names count as unreadable objects."""
+    if len(names) <= limit:
+        return names
+    issues.append(Issue("too_many_classes", Severity.ERROR, params={"count": len(names), "limit": limit}))
+    kept = set(names[:limit])
+    for record in records:
+        keep = [i for i, name in enumerate(record.names) if name in kept]
+        if len(keep) < len(record.names):
+            record.n_bad += len(record.names) - len(keep)
+            record.lines = [record.lines[i] for i in keep]
+            record.coords = [record.coords[i] for i in keep]
+            record.names = [record.names[i] for i in keep]
+    return names[:limit]
 
 
 def _load_annotations(fmt: str, layouts: dict[str, SplitLayout], root: Path, options: LoadOptions,
@@ -227,26 +231,37 @@ def _load_annotations(fmt: str, layouts: dict[str, SplitLayout], root: Path, opt
 
     Class order: names from ``classes.txt``/``data.yaml`` if present, else the names the files
     declare (COCO categories, TFRecord label map), then any further names alphabetically.
+
+    Returns:
+        The class info and the detected format (COCO vs. CreateML is decided by the first readable file).
     """
-    per_split: list[tuple[str, list[formats.ImageRecord]]] = []
-    declared: list[str] = []
+    per_split: list[tuple[str, formats.ImageRecord]] = []
+    declared: dict[str, None] = {}          # ordered set
     detected, first = fmt, ""
     for layout in layouts.values():
-        records, names, found, name = _read_annotations(fmt, layout, root, options, issues, tick)
-        per_split.append((layout.name, records))
-        declared.extend(n for n in names if n not in declared)
-        if name and not first:
-            detected, first = found, name
-    base = list(class_info.names) if class_info is not None else declared
+        label_map = _label_map(layout, root, options, issues) if fmt == formats.TFRECORD else {}
+        for path in layout.label_files:
+            tick()
+            result = _read_file(fmt, path, layout, root, options, label_map)
+            if isinstance(result, Issue):
+                issues.append(result)
+                continue
+            issues.extend(result.issues)
+            if result.format and not first:
+                detected, first = result.format, path.name
+            per_split.extend((layout.name, record) for record in result.records)
+            declared.update(dict.fromkeys(result.categories))
+    base = list(class_info.names) if class_info is not None else list(declared)
     seen = set(base)
-    extra = sorted({n for _, records in per_split for r in records for n in r.names} - seen)
-    names = base + extra
+    names = base + sorted({n for _, r in per_split for n in r.names} - seen)
+    names = _cap_classes(names, [r for _, r in per_split], options.max_class_id + 1, issues)
     index = {name: i for i, name in enumerate(names)}
-    for split, records in per_split:
-        for record in records:
-            collector.add_record(split, record, [index[n] for n in record.names], record.encoding)
-    source = class_info.source if class_info is not None else ("*" + Path(first).suffix if detected == formats.VOC
-                                                               else first or detected)
+    for split, record in per_split:
+        collector.add_record(split, record, [index[n] for n in record.names])
+    if class_info is not None:
+        source = class_info.source
+    else:
+        source = "*" + Path(first).suffix if detected == formats.VOC else first or detected
     return ClassInfo(names, source), detected
 
 

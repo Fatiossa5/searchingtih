@@ -188,7 +188,7 @@ class ReportsPage(QWidget):
         row.addStretch(1)
         inner.addLayout(row)
         self.history = QListWidget()
-        self.history.itemDoubleClicked.connect(lambda item: webbrowser.open(Path(item.text()).as_uri()))
+        self.history.itemDoubleClicked.connect(lambda item: _open_report(Path(item.text())))
         inner.addWidget(QLabel(t("gui.reports.history")))
         inner.addWidget(self.history, 1)
         layout.addWidget(frame)
@@ -200,6 +200,12 @@ class ReportsPage(QWidget):
         self.state.report_history.insert(0, path)
         self.history.insertItem(0, QListWidgetItem(str(path)))
         self.state.history_changed.emit()
+
+
+def _open_report(path: Path) -> None:
+    """Open a report from the history; only existing ``.html`` files (the list comes from saved settings)."""
+    if path.is_absolute() and path.suffix.lower() == ".html" and path.is_file():
+        webbrowser.open(path.as_uri())
 
 
 def choose_report_path(parent: QWidget, t: Translate, default_name: str) -> Path | None:

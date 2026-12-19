@@ -46,10 +46,13 @@ jobs:
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -rfE -p no:cacheprovider 2>&1 | tee pytest.log
-      - name: Report failed tests
-        if: failure()
-        run: grep -E '^(FAILED|ERROR) ' pytest.log | head -50 | sed 's/^/::error::/' || true
+        run: python -m pytest -rfEsx -p no:cacheprovider 2>&1 | tee pytest.log
+      - name: Report test summary
+        if: always()
+        run: |
+          grep -E '^(FAILED|ERROR) ' pytest.log | head -50 | sed 's/^/::error::/' || true
+          grep -E '^(SKIPPED|XFAIL)' pytest.log | head -50 | sed 's/^/::warning::/' || true
+          tail -n 1 pytest.log | sed 's/^/::notice title=pytest::/'
 
   linux-app:
     name: Linux app build

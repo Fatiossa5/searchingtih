@@ -43,7 +43,11 @@ def _find_file(root: Path, candidates: tuple[str, ...]) -> Path | None:
         The matching regular file (symlinks excluded), or ``None``.
     """
     try:
-        by_lower = {p.name.lower(): p for p in root.iterdir() if p.is_file() and not p.is_symlink()}
+        by_lower: dict[str, Path] = {}
+        # Linux may hold "classes.txt" and "Classes.txt": the all-lower-case name wins on every OS.
+        for p in sorted(root.iterdir(), key=lambda p: (p.name != p.name.lower(), p.name)):
+            if p.is_file() and not p.is_symlink():
+                by_lower.setdefault(p.name.lower(), p)
     except OSError:
         return None
     return next((by_lower[name] for name in candidates if name in by_lower), None)

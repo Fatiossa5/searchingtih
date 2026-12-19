@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "searchingtih"
-version = "0.2.1"
+version = "0.3.0"
 description = "Label-only analysis, validation and recommendation tool for object detection datasets (YOLO, COCO, Pascal VOC, CreateML, CSV, TFRecord)."
 readme = "README.en.md"   # package metadata in English; README.md is Turkish
 requires-python = ">=3.10"

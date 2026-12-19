@@ -35,6 +35,7 @@
   "issue.image_without_label": "'{image}' görselinin etiket dosyası yok (eğitimde arka plan görseli sayılır).",
   "issue.label_without_image": "Bu etiket dosyasının eşleşen görseli yok; eğitimde kullanılmaz.",
   "issue.link_outside_root": "Sembolik bağlantı / junction klasörü atlandı (veri seti klasörü dışını gösterebilir).",
+  "issue.case_duplicate_dir": "'{file}' içinde yalnızca büyük/küçük harfi farklı klasörler var; '{used}' kullanıldı, '{ignored}' yok sayıldı.",
   "issue.dir_too_deep": "Klasör çok derin (sınır: {limit} seviye), içi taranmadı.",
   "issue.yaml_alias_rejected": "YAML dosyası anchor/alias (&, *) içeriyor; güvenlik nedeniyle okunmadı.",
   "issue.too_many_bad_lines": "Bu dosyada {count} hatalı satır daha var (ilk satırlar ayrı ayrı listelendi).",

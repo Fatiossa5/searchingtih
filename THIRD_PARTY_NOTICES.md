@@ -1,7 +1,7 @@
 # Third-party notices
 
 Searchingtih itself is MIT-licensed (see `LICENSE`). It depends on these packages, which are
-installed separately (or bundled in the optional Windows build) under their own licenses:
+installed separately (or bundled in the optional Windows and Linux builds) under their own licenses:
 
 | Package | License | Used for |
 |---|---|---|
@@ -16,5 +16,7 @@ installed separately (or bundled in the optional Windows build) under their own 
 
 The desktop interface uses PySide6, licensed under the GNU Lesser General Public License v3
 (<https://www.gnu.org/licenses/lgpl-3.0.html>). Source code: <https://code.qt.io/cgit/pyside/pyside-setup.git/>.
-The Windows build made with `packaging/build_app.ps1` is a one-folder build: the Qt/PySide6
-libraries are separate files in that folder and can be replaced with other compatible versions.
+The Windows build (`packaging/build_app.ps1`) and the Linux build (`packaging/build_app.sh`) are
+one-folder builds: the Qt/PySide6 libraries are separate files (`.dll` / `.so`) in that folder and can be
+replaced with other compatible versions. Both builds include the texts of the LGPL-3.0 and GPL-3.0
+(`packaging/licenses/`) in their `licenses` folder, together with this file and `LICENSE`.

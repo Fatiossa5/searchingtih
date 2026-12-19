@@ -73,11 +73,20 @@ def decode_bytes(data: bytes) -> DecodedText:
 
 
 def read_bytes(path: Path, max_bytes: int) -> bytes:
-    """Read a regular file with a size guard (see :func:`read_text` for the raised errors)."""
-    with path.open("rb") as handle:
+    """Read a regular file with a size guard (see :func:`read_text` for the raised errors).
+
+    On POSIX the file is opened non-blocking (and never as a controlling terminal): opening a FIFO
+    named like a label file would otherwise wait forever for a writer. The type check right after
+    opening rejects it; regular files are then switched back to blocking reads.
+    """
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOCTTY", 0) | nonblock
+    with os.fdopen(os.open(path, flags), "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise OSError(f"not a regular file: {path.name}")
+        if nonblock:
+            os.set_blocking(handle.fileno(), True)   # some network file systems honour O_NONBLOCK
         if info.st_size > max_bytes:
             raise FileTooLargeError
         # Size the buffer from fstat: read(max_bytes + 1) would allocate ~max_bytes for every tiny file.

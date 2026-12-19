@@ -11,4 +11,8 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
     (Join-Path $PSScriptRoot "searchingtih.spec")
 # Ship the .ico next to the exe so shortcuts can use it directly (Explorer caches exe icons stubbornly).
 Copy-Item (Join-Path $root "build\searchingtih\searchingtih.ico") (Join-Path $root "dist\Searchingtih\Searchingtih.ico") -Force
+# Licenses travel with the bundled libraries (LGPL-3.0 for Qt/PySide6 requires the LGPL and GPL texts).
+$licenses = New-Item -ItemType Directory -Force (Join-Path $root "dist\Searchingtih\licenses")
+Copy-Item (Join-Path $root "LICENSE"), (Join-Path $root "THIRD_PARTY_NOTICES.md") $licenses -Force
+Copy-Item (Join-Path $PSScriptRoot "licenses\*.txt") $licenses -Force
 Write-Host "Built: $(Join-Path $root 'dist\Searchingtih\Searchingtih.exe')"

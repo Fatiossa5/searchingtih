@@ -57,30 +57,59 @@ def is_link_like(path: str | os.PathLike[str]) -> bool:
     return os.path.ismount(path) if os.name == "nt" else False
 
 
+def display_text(text: str) -> str:
+    """Make a file name safe to show and to write as UTF-8.
+
+    Linux file names that are not valid UTF-8 arrive with surrogate escapes (and Windows names may
+    hold lone surrogates); writing them into a report would fail, so those parts become U+FFFD.
+    """
+    try:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def rel_posix(path: Path, base: Path) -> str:
+    """``path`` relative to ``base`` in POSIX form, made safe by :func:`display_text`."""
+    return display_text(path.relative_to(base).as_posix())
+
+
 def _relative(path: Path, root: Path) -> str:
     """Path relative to ``root`` in POSIX form (falls back to the file name)."""
     try:
-        return path.relative_to(root).as_posix()
+        return rel_posix(path, root)
     except ValueError:
-        return path.name
+        return display_text(path.name)
 
 
-def _subdirs(directory: Path, root: Path) -> dict[str, Path]:
+def _canonical_first(name: str) -> tuple[bool, str]:
+    """Sort key: an all-lower-case name before its case variants, then code-point order."""
+    return name != name.lower(), name
+
+
+def _subdirs(directory: Path, root: Path, issues: list[Issue] | None = None) -> dict[str, Path]:
     """Map lower-cased child directory names to their paths.
 
-    Links, junctions and anything resolving outside ``root`` are excluded.
+    Links, junctions and anything resolving outside ``root`` are excluded. On case-sensitive file
+    systems (Linux) names may differ only in case (``train`` and ``Train``): the lower-case one is
+    used and the others are reported as ``case_duplicate_dir``.
     """
     result: dict[str, Path] = {}
     try:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                if not entry.is_dir(follow_symlinks=False) or is_link_like(entry.path):
-                    continue
-                path = Path(entry.path)
-                if is_within(path, root):
-                    result.setdefault(entry.name.lower(), path)
+        with os.scandir(directory) as listing:
+            entries = sorted(listing, key=lambda e: _canonical_first(e.name))
     except OSError:
         return {}
+    for entry in entries:
+        if not entry.is_dir(follow_symlinks=False) or is_link_like(entry.path):
+            continue
+        path = Path(entry.path)
+        if not is_within(path, root):
+            continue
+        used = result.setdefault(entry.name.lower(), path)
+        if used is not path and issues is not None:
+            issues.append(Issue("case_duplicate_dir", Severity.WARNING, file=_relative(directory, root),
+                                params={"used": used.name, "ignored": entry.name}))
     return result
 
 
@@ -131,7 +160,7 @@ def walk_files(directory: Path, root: Path, extensions: frozenset[str], issues: 
                 issues.append(Issue("link_outside_root", Severity.WARNING, file=_relative(path, root)))
                 continue
             files.append(path)
-    files.sort()
+    files.sort(key=lambda p: p.parts)   # case-sensitive on every OS (Path sorting is not on Windows)
     return files
 
 
@@ -153,8 +182,8 @@ def _match_split_dirs(children: dict[str, Path], issues: list[Issue]) -> dict[st
 def _split_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Path, Path | None]]:
     """Resolve ``<root>/<split>/{labels,images}``. Labels may also sit directly in ``<split>``."""
     result: dict[str, tuple[Path, Path | None]] = {}
-    for split, split_dir in _match_split_dirs(_subdirs(root, root), issues).items():
-        children = _subdirs(split_dir, root)
+    for split, split_dir in _match_split_dirs(_subdirs(root, root, issues), issues).items():
+        children = _subdirs(split_dir, root, issues)
         label_folder = next((name for name in LABEL_DIR_NAMES if name in children), None)
         labels_dir = children[label_folder] if label_folder else split_dir
         images_dir = children.get("images", split_dir if label_folder is None else None)
@@ -164,10 +193,10 @@ def _split_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Pat
 
 def _type_first_layouts(root: Path, issues: list[Issue]) -> dict[str, tuple[Path, Path | None]]:
     """Resolve ``<root>/labels/<split>`` and ``<root>/images/<split>``."""
-    top = _subdirs(root, root)
+    top = _subdirs(root, root)   # already reported by _split_first_layouts
     if "labels" not in top:
         return {}
-    label_splits = _match_split_dirs(_subdirs(top["labels"], root), issues)
+    label_splits = _match_split_dirs(_subdirs(top["labels"], root, issues), issues)
     image_splits = _match_split_dirs(_subdirs(top["images"], root), []) if "images" in top else {}
     return {split: (path, image_splits.get(split)) for split, path in label_splits.items()}
 
@@ -207,7 +236,7 @@ def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
         image_keys: frozenset[str] | None = None
         if check_image_names and images_dir is not None:
             image_files = walk_files(images_dir, root, IMAGE_EXTENSIONS, issues, max_depth)
-            image_keys = frozenset(p.relative_to(images_dir).with_suffix("").as_posix() for p in image_files)
+            image_keys = frozenset(rel_posix(p.with_suffix(""), images_dir) for p in image_files)
         dir_name = labels_dir.parent.name if labels_dir.name.lower() in LABEL_DIR_NAMES else labels_dir.name
         layouts[split] = SplitLayout(split, dir_name, labels_dir, images_dir, label_files, image_keys)
         if not label_files:

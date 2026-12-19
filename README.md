@@ -5,7 +5,7 @@
 Nesne tespiti veri setlerini (YOLO, COCO, Pascal VOC, CreateML, CSV, TFRecord) **yalnızca etiket dosyalarını okuyarak** analiz eden, doğrulayan ve
 gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 
-**[⬇ Windows uygulamasını indir](https://github.com/Fatiossa5/searchingtih/releases/latest)** — Python kurulumu gerekmez.
+**[⬇ Windows ve Linux uygulamasını indir](https://github.com/Fatiossa5/searchingtih/releases/latest)** — Python kurulumu gerekmez.
 
 ![Sonuçlar ekranı](docs/images/results_tr.png)
 
@@ -247,16 +247,40 @@ geçersiz değerler reddedilir. Aynı dosya GUI'deki ayarlar penceresinden de y�
 
 Testler `tests/fixtures/synthetic.py` ile sentetik veri setleri üretir; gerçek veri seti gerekmez.
 
-## Windows uygulaması (exe)
+## Masaüstü uygulaması (Windows / Linux)
 
-Hazır derlenmiş sürüm [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) sayfasında: zip'i çıkarıp `Searchingtih\Searchingtih.exe` dosyasını çalıştırmanız yeterli. Kendiniz derlemek için:
+Hazır derlenmiş sürümler [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) sayfasındadır.
+
+**Windows:** `Searchingtih-vX.Y.Z-windows-x64.zip` dosyasını çıkarıp `Searchingtih\Searchingtih.exe`
+dosyasını çalıştırın.
+
+**Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 ve sonrası):
+
+```bash
+tar -xzf Searchingtih-vX.Y.Z-linux-x86_64.tar.gz
+./Searchingtih/Searchingtih          # başlat
+./Searchingtih/install.sh            # isteğe bağlı: uygulama menüsüne ekler (root gerekmez)
+./Searchingtih/install.sh --remove   # menü kaydını kaldırır
+```
+
+`install.sh` menü kaydını ve ikonu yalnızca kullanıcı klasörüne (`~/.local/share`) yazar. Klasörü taşırsanız
+betiği yeni yerinden tekrar çalıştırın. X11'de "Qt platform plugin xcb" hatası alırsanız eksik sistem
+kütüphanesini kurun: `sudo apt install libxcb-cursor0` (Fedora: `sudo dnf install xcb-util-cursor`).
+
+Kendiniz derlemek için (proje kökünden; Windows'ta GUI bağımlılıkları kurulu bir `.venv` gerekir, Linux
+betiği `.venv` yoksa kendisi oluşturur):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1
 ```
 
-Betik proje `.venv` ortamına PyInstaller kurar ve `dist\Searchingtih\Searchingtih.exe` (tek klasör,
-konsolsuz) üretir. Proje kökünden ve GUI bağımlılıkları kurulu bir `.venv` ile çalıştırılmalıdır.
+```bash
+bash packaging/build_app.sh
+```
+
+Çıktı `dist/Searchingtih/` klasörüdür (tek klasör, konsolsuz); Linux betiği ayrıca
+`dist/Searchingtih-vX.Y.Z-linux-<mimari>.tar.gz` arşivini üretir. Her `vX.Y.Z` etiketinde GitHub Actions
+iki platformu da derler, kısa bir açılış testi yapar ve dosyaları taslak bir release'e ekler.
 
 ## Proje yapısı ve katmanlar
 

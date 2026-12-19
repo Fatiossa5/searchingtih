@@ -35,6 +35,7 @@
   "issue.image_without_label": "Image '{image}' has no label file (treated as a background image during training).",
   "issue.label_without_image": "This label file has no matching image; it will not be used in training.",
   "issue.link_outside_root": "Skipped a symbolic link / junction folder (it may point outside the dataset folder).",
+  "issue.case_duplicate_dir": "'{file}' contains folders that differ only in letter case; '{used}' was used, '{ignored}' ignored.",
   "issue.dir_too_deep": "Folder is nested too deeply (limit: {limit} levels) and was not scanned.",
   "issue.yaml_alias_rejected": "The YAML file uses anchors/aliases (&, *); it was not read for safety reasons.",
   "issue.too_many_bad_lines": "This file has {count} more malformed lines (the first ones are listed individually).",

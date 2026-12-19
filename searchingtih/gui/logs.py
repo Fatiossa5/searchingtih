@@ -14,7 +14,7 @@ def setup_logging() -> None:
     """Send warnings and errors to stderr and to :data:`LOG_FILE` (best effort)."""
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     try:
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LOG_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)   # paths in the log stay private
         handlers.append(RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8"))
     except OSError:
         pass

@@ -1,6 +1,8 @@
-# PyInstaller spec: Windows desktop build of Searchingtih (one folder, no console).
-# Build with packaging/build_app.ps1; output: dist/Searchingtih/Searchingtih.exe
+# PyInstaller spec: desktop build of Searchingtih (one folder, no console) for Windows and Linux.
+# Build with packaging/build_app.ps1 (Windows → dist/Searchingtih/Searchingtih.exe)
+# or packaging/build_app.sh (Linux → dist/Searchingtih/Searchingtih).
 import os
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -17,15 +19,18 @@ excludes = [
     "PySide6.QtDataVisualization", "tkinter", "pytest",
 ]
 
-# Executable icon: the app icon (searchingtih/gui/assets/icon.png) converted to .ico with Pillow.
-# Pillow is a build-time dependency only (installed by build_app.ps1); the app itself never uses it.
-from PIL import Image
+# Windows executable icon: the app icon (searchingtih/gui/assets/icon.png) converted to .ico with
+# Pillow, a build-time dependency only (installed by build_app.ps1). Linux binaries carry no icon;
+# the desktop entry written by packaging/linux/install.sh uses icon.png instead.
+icon_file = None
+if sys.platform == "win32":
+    from PIL import Image
 
-icon_file = os.path.join(workpath, "searchingtih.ico")
-os.makedirs(workpath, exist_ok=True)
-Image.open(os.path.join(SPECPATH, "..", "searchingtih", "gui", "assets", "icon.png")).save(
-    icon_file, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    bitmap_format="bmp")   # PNG-compressed small entries render as noise in some Windows shells
+    icon_file = os.path.join(workpath, "searchingtih.ico")
+    os.makedirs(workpath, exist_ok=True)
+    Image.open(os.path.join(SPECPATH, "..", "searchingtih", "gui", "assets", "icon.png")).save(
+        icon_file, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        bitmap_format="bmp")   # PNG-compressed small entries render as noise in some Windows shells
 
 a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],

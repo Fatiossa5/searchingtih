@@ -1,5 +1,5 @@
 /* Searchingtih dark theme — follows docs/ui_reference.png (near-black panels, cyan accent). */
-* { font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: #e6e8eb; }
+* { font-family: "Segoe UI", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans", system-ui, sans-serif; font-size: 13px; color: #e6e8eb; }
 QMainWindow, QWidget#root { background: #08090b; }
 QDialog, QMessageBox { background: #0f1216; }
 QWidget#topBar { background: #050607; border-bottom: 1px solid #16191d; }

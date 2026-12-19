@@ -19,7 +19,7 @@ import pandas as pd
 
 from searchingtih.core.class_names import INFERRED_SOURCE, placeholder_name, read_class_names
 from searchingtih.core import formats
-from searchingtih.core.discovery import discover_splits, walk_files
+from searchingtih.core.discovery import discover_splits, display_text, rel_posix, walk_files
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.issues import Issue, Severity
 from searchingtih.core.models import (BOX_SCHEMA, FILE_SCHEMA, ClassInfo, Dataset, SplitLayout,
@@ -126,7 +126,7 @@ def _read_in_order(paths: list[Path], rels: list[str], split: str, options: Load
 def _parse_split(layout: SplitLayout, root: Path, options: LoadOptions, collector: _Collector,
                  issues: list[Issue], tick: Callable[[], None]) -> None:
     """Parse all label files of one split into ``collector`` (reading is parallel, parsing is not)."""
-    rels = [path.relative_to(root).as_posix() for path in layout.label_files]
+    rels = [rel_posix(path, root) for path in layout.label_files]
     for path, rel, decoded in zip(layout.label_files, rels,
                                   _read_in_order(layout.label_files, rels, layout.name, options)):
         tick()
@@ -136,7 +136,7 @@ def _parse_split(layout: SplitLayout, root: Path, options: LoadOptions, collecto
         parsed = parse_label_text(decoded.text, layout.name, rel, options.max_class_id,
                                   options.max_issues_per_file)
         issues.extend(parsed.issues)
-        key = path.relative_to(layout.labels_dir).with_suffix("").as_posix()
+        key = rel_posix(path.with_suffix(""), layout.labels_dir)
         collector.add_file(layout.name, rel, key, parsed, decoded.encoding)
 
 
@@ -166,7 +166,7 @@ def _label_map(layout: SplitLayout, root: Path, options: LoadOptions, issues: li
     suffix = frozenset({formats.LABEL_MAP_SUFFIX})
     candidates = walk_files(layout.labels_dir, root, suffix, issues, 1) + walk_files(root, root, suffix, [], 0)
     for path in candidates:
-        decoded = read_text_or_issue(path, options.max_metadata_bytes, layout.name, path.relative_to(root).as_posix())
+        decoded = read_text_or_issue(path, options.max_metadata_bytes, layout.name, rel_posix(path, root))
         if isinstance(decoded, Issue):
             issues.append(decoded)
             continue
@@ -179,17 +179,17 @@ def _label_map(layout: SplitLayout, root: Path, options: LoadOptions, issues: li
 def _read_file(fmt: str, path: Path, layout: SplitLayout, root: Path, options: LoadOptions,
                label_map: dict[int, str]) -> formats.ReadResult | Issue:
     """Read one annotation file; any malformed content becomes an issue, never a crash."""
-    rel = path.relative_to(root).as_posix()
+    rel = rel_posix(path, root)
     limit = options.max_label_file_bytes if fmt == formats.VOC else options.max_annotation_file_bytes
     raw = read_text_or_issue(path, limit, layout.name, rel, binary=fmt == formats.TFRECORD)
     if isinstance(raw, Issue):
         return raw
-    prefix = path.parent.relative_to(root).as_posix()
+    prefix = rel_posix(path.parent, root)
     prefix = "" if prefix == "." else prefix
     chars, max_issues = options.max_class_name_chars, options.max_issues_per_file
     try:
         if fmt == formats.VOC:
-            key = path.relative_to(layout.labels_dir).with_suffix("").as_posix()
+            key = rel_posix(path.with_suffix(""), layout.labels_dir)
             result = formats.read_voc(raw.text, layout.name, rel, key, chars, max_issues)
         elif fmt == formats.COCO:
             size = (options.createml_image_size, options.createml_image_size)
@@ -248,7 +248,7 @@ def _load_annotations(fmt: str, layouts: dict[str, SplitLayout], root: Path, opt
                 continue
             issues.extend(result.issues)
             if result.format and not first:
-                detected, first = result.format, path.name
+                detected, first = result.format, display_text(path.name)
             per_split.extend((layout.name, record) for record in result.records)
             declared.update(dict.fromkeys(result.categories))
     base = list(class_info.names) if class_info is not None else list(declared)
@@ -281,13 +281,13 @@ def _unmatched(label_keys: set[str], image_keys: set[str]) -> tuple[set[str], se
     if not labels_left or not images_left:
         return labels_left, images_left
     images_by_name: dict[str, list[str]] = {}
-    for key in images_left:
+    for key in sorted(images_left, reverse=True):   # sorted: the same pairing on every run and OS
         images_by_name.setdefault(key.rsplit("/", 1)[-1], []).append(key)
     still_missing: set[str] = set()
-    for key in labels_left:
+    for key in sorted(labels_left):
         candidates = images_by_name.get(key.rsplit("/", 1)[-1])
         if candidates:
-            images_left.discard(candidates.pop())
+            images_left.discard(candidates.pop())   # the alphabetically first remaining image
         else:
             still_missing.add(key)
     return still_missing, images_left
@@ -300,15 +300,15 @@ def _check_orphans(layouts: dict[str, SplitLayout], files: pd.DataFrame, issues:
             continue
         split_files = files.loc[files["split"] == split]
         file_by_key = {_normalize_key(k): f for k, f in zip(split_files["key"], split_files["file"])}
-        image_by_key = {_normalize_key(k): k for k in layout.image_keys}
+        image_by_key = {_normalize_key(k): k for k in sorted(layout.image_keys, reverse=True)}  # first name wins
         if not image_by_key and file_by_key:
             issues.append(Issue("images_dir_empty", Severity.WARNING, split=split))
             continue
         labels_left, images_left = _unmatched(set(file_by_key), set(image_by_key))
-        for key in sorted(images_left):
+        for key in sorted(images_left, key=lambda k: image_by_key[k]):   # by the shown name on every OS
             issues.append(Issue("image_without_label", Severity.INFO, split=split,
                                 params={"image": image_by_key[key]}))
-        for key in sorted(labels_left):
+        for key in sorted(labels_left, key=lambda k: file_by_key[k]):
             issues.append(Issue("label_without_image", Severity.WARNING, split=split, file=file_by_key[key]))
 
 

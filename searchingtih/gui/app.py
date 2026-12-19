@@ -27,6 +27,7 @@ def run_gui(argv: list[str] | None = None) -> int:
     setup_logging()
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("Searchingtih")
+    app.setDesktopFileName("searchingtih")   # Linux/Wayland: links the window to searchingtih.desktop (icon)
     app.setStyleSheet(stylesheet())
     app.setWindowIcon(app_icon())
     settings = app_settings()

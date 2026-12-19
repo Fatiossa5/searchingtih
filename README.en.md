@@ -5,7 +5,7 @@
 A desktop / command-line tool that analyses and validates object detection datasets (YOLO, COCO, Pascal VOC,
 CreateML, CSV, TFRecord) **by reading label files only**, and produces reasoned recommendations.
 
-**[⬇ Download the Windows app](https://github.com/Fatiossa5/searchingtih/releases/latest)** — no Python installation needed.
+**[⬇ Download the Windows and Linux app](https://github.com/Fatiossa5/searchingtih/releases/latest)** — no Python installation needed.
 
 ![Results page](docs/images/results_en.png)
 
@@ -246,16 +246,39 @@ values are rejected. The same file can be loaded and saved from the GUI settings
 
 Tests build synthetic datasets with `tests/fixtures/synthetic.py`; no real dataset is needed.
 
-## Windows app (exe)
+## Desktop app (Windows / Linux)
 
-A prebuilt version is on the [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) page: unzip it and run `Searchingtih\Searchingtih.exe`. To build it yourself:
+Prebuilt versions are on the [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) page.
+
+**Windows:** extract `Searchingtih-vX.Y.Z-windows-x64.zip` and run `Searchingtih\Searchingtih.exe`.
+
+**Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 and newer):
+
+```bash
+tar -xzf Searchingtih-vX.Y.Z-linux-x86_64.tar.gz
+./Searchingtih/Searchingtih          # start
+./Searchingtih/install.sh            # optional: add it to the application menu (no root needed)
+./Searchingtih/install.sh --remove   # remove the menu entry
+```
+
+`install.sh` writes the menu entry and icon to your user folder (`~/.local/share`) only. If you move the
+folder, run the script again from its new place. If X11 reports "Qt platform plugin xcb", install the
+missing system library: `sudo apt install libxcb-cursor0` (Fedora: `sudo dnf install xcb-util-cursor`).
+
+To build it yourself (from the project root; on Windows a `.venv` with the GUI dependencies is required, the
+Linux script creates `.venv` when it is missing):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1
 ```
 
-The script installs PyInstaller into the project `.venv` and produces `dist\Searchingtih\Searchingtih.exe`
-(one folder, no console). Run it from the project root with a `.venv` that has the GUI dependencies installed.
+```bash
+bash packaging/build_app.sh
+```
+
+The output is the `dist/Searchingtih/` folder (one folder, no console); the Linux script also produces
+`dist/Searchingtih-vX.Y.Z-linux-<arch>.tar.gz`. On every `vX.Y.Z` tag, GitHub Actions builds both platforms,
+runs a short start-up test and attaches the files to a draft release.
 
 ## Project structure and layers
 

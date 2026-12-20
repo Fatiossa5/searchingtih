@@ -207,7 +207,7 @@ def model_advice_html(t: Translate, result) -> str:
              (t("report.model.epochs"), f"{advice.epochs[0]}–{advice.epochs[1]}"),
              (t("report.model.patience"), str(advice.patience))] + [(k, str(v)) for k, v in advice.settings.items()]
     table = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#9aa3ad'>{html.escape(k)}</td>"
-                    f"<td><code>{html.escape(v)}</code></td></tr>" for k, v in rows)
+                    f"<td style='padding:4px 0;font-weight:600'>{html.escape(v)}</td></tr>" for k, v in rows)
     reasons = "".join(f"<li>{html.escape(t(f'model.reason.{r.code}', **r.params))}</li>" for r in advice.reasons)
     return (f"<p style='background:#2a2410;padding:8px;border-radius:6px'>{html.escape(t('model.disclaimer'))}</p>"
             f"<table>{table}</table><h4>{html.escape(t('report.model.reasons'))}</h4><ul>{reasons}</ul>")

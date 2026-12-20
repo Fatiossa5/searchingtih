@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from searchingtih.gui import main_window as main_window_module  # noqa: E402
 from searchingtih.gui.app import stylesheet  # noqa: E402
 from searchingtih.gui.main_window import MainWindow  # noqa: E402
+from searchingtih.gui.widgets.common import CELL_SLACK_PX, DataTable  # noqa: E402
 from tests.fixtures.synthetic import DatasetSpec, random_split  # noqa: E402
 
 
@@ -138,6 +139,34 @@ def test_report_creation(app, make_dataset, tmp_path: Path, monkeypatch, errors)
     window.create_report("en")
     assert target.exists() and opened and not errors
     window.close()
+
+
+def test_sidebar_highlights_the_selected_dataset(app, tmp_path: Path) -> None:
+    window = MainWindow()
+    window.state.add_dataset(tmp_path / "first")
+    window.state.add_dataset(tmp_path / "second")              # a newly loaded folder becomes the selection
+    assert window.dataset_list.currentRow() == window.state.current == 1
+    window.state.add_dataset(tmp_path / "first")               # loading it again selects the existing entry
+    assert window.dataset_list.currentRow() == window.state.current == 0
+    window.dataset_list.setCurrentRow(1)                       # a click in the sidebar still selects
+    assert window.state.current == 1
+    window.close()
+
+
+def test_table_columns_leave_room_so_text_is_not_elided(app) -> None:
+    table = DataTable()
+    text = "Doğrulama (validation)"
+    table.fill(["Split", "n"], [[text, 1]])                    # not the last column (that one stretches)
+    assert table.columnWidth(0) >= table.fontMetrics().horizontalAdvance(text) + CELL_SLACK_PX
+
+
+def test_stylesheet_images_resolve_to_shipped_files() -> None:
+    import re
+
+    sheet = stylesheet()
+    assert "@ASSETS@" not in sheet
+    urls = re.findall(r'url\("([^"]+)"\)', sheet)
+    assert urls and all(Path(url).is_file() for url in urls)   # spin-box arrows; a missing file shows nothing
 
 
 def test_report_without_result_shows_error(app, errors) -> None:

@@ -10,6 +10,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHeaderView, QLabel, QSizePolicy, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
+CELL_SLACK_PX = 12   # extra column width: text drawn at fractional DPI (125 %) is a few px wider than measured
+
 
 def panel(title: str | None = None) -> tuple[QFrame, QVBoxLayout, QLabel | None]:
     """Rounded dark panel with an optional title; returns (frame, layout, title label)."""
@@ -112,3 +114,5 @@ class DataTable(QTableWidget):
                 self.setItem(r, c, item)
         self.setSortingEnabled(True)
         self.resizeColumnsToContents()
+        for column in range(self.columnCount()):   # without the slack, cells that just fit end in '…'
+            self.setColumnWidth(column, self.columnWidth(column) + CELL_SLACK_PX)

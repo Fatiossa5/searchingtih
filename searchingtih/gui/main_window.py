@@ -88,6 +88,7 @@ class MainWindow(QMainWindow):
         self.runner.finished.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
         self.state.datasets_changed.connect(self._refresh_dataset_list)
+        self.state.current_changed.connect(self._sync_dataset_selection)
         self.state.language_changed.connect(self._build)
         self.setWindowIcon(app_icon())
         self.resize(1500, 950)
@@ -239,6 +240,13 @@ class MainWindow(QMainWindow):
             self.dataset_list.addItem(item)
         self.dataset_list.setCurrentRow(self.state.current)
         self.dataset_list.blockSignals(False)
+
+    def _sync_dataset_selection(self) -> None:
+        """Highlight the selected dataset when the selection changes elsewhere (e.g. a folder is loaded)."""
+        if self.dataset_list.currentRow() != self.state.current:
+            self.dataset_list.blockSignals(True)
+            self.dataset_list.setCurrentRow(self.state.current)
+            self.dataset_list.blockSignals(False)
 
     def _set_running(self, running: bool) -> None:
         self.cancel_button.setVisible(running)

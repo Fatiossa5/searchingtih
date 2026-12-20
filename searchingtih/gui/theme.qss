@@ -39,6 +39,19 @@ QListWidget::item:disabled { color: #59616a; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: #0b0e11; border: 1px solid #262c33;
     border-radius: 6px; padding: 6px 8px; selection-background-color: #3bc4db; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: #3bc4db; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: padding; subcontrol-position: top right;
+    width: 20px; background: #14181d; border-left: 1px solid #262c33; border-top-right-radius: 5px; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: padding; subcontrol-position: bottom right;
+    width: 20px; background: #14181d; border-left: 1px solid #262c33; border-bottom-right-radius: 5px; }
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: #10303a; }
+/* @ASSETS@ is replaced with the assets folder by app.stylesheet(). */
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("@ASSETS@/arrow_up.png"); width: 10px; height: 6px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("@ASSETS@/arrow_down.png"); width: 10px; height: 6px; }
+QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:disabled,
+QDoubleSpinBox::up-arrow:off { image: url("@ASSETS@/arrow_up_off.png"); }
+QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:disabled,
+QDoubleSpinBox::down-arrow:off { image: url("@ASSETS@/arrow_down_off.png"); }
 QComboBox QAbstractItemView { background: #0f1216; border: 1px solid #262c33; }
 
 QTableView, QTableWidget, QListWidget, QTreeWidget { background: #0b0e11; alternate-background-color: #0f1317;

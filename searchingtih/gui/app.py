@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from importlib import resources
+from pathlib import Path
 
 import matplotlib
 
@@ -18,8 +19,10 @@ from searchingtih.gui.persistence import app_settings, restore_state  # noqa: E4
 
 
 def stylesheet() -> str:
-    """The dark theme (theme.qss shipped with the package)."""
-    return resources.files("searchingtih.gui").joinpath("theme.qss").read_text(encoding="utf-8")
+    """The dark theme (theme.qss shipped with the package), with its image paths made absolute."""
+    package = resources.files("searchingtih.gui")
+    assets = Path(str(package.joinpath("assets"))).resolve().as_posix()
+    return package.joinpath("theme.qss").read_text(encoding="utf-8").replace("@ASSETS@", assets)
 
 
 def run_gui(argv: list[str] | None = None) -> int:

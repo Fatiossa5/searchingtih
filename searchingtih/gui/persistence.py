@@ -1,4 +1,4 @@
-"""Session persistence with QSettings: language, configuration, loaded datasets, report history.
+"""Session persistence with QSettings: language, theme, configuration, loaded datasets, report history.
 
 Only paths and settings are stored, never analysis results; a restored dataset is analysed again
 (labels only, like any analysis).
@@ -15,6 +15,7 @@ from PySide6.QtCore import QSettings
 from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.gui.state import AppState
+from searchingtih.gui.theme import DEFAULT_THEME, THEMES
 from searchingtih.i18n import SUPPORTED_LANGUAGES
 
 #: Report history entries kept between sessions.
@@ -37,6 +38,7 @@ def _strings(value: object) -> list[str]:
 def save_state(settings: QSettings, state: AppState) -> None:
     """Store everything needed to restore the session."""
     settings.setValue("language", state.language)
+    settings.setValue("theme", state.theme)
     settings.setValue("config", json.dumps(state.config.to_dict()))
     settings.setValue("datasets", [str(e.path) for e in state.datasets])
     current = state.current_entry()
@@ -55,7 +57,9 @@ def restore_state(settings: QSettings) -> AppState:
             config = AnalysisConfig.from_dict(json.loads(str(raw)))
         except (ValueError, TypeError, SearchingtihError):
             logging.getLogger(__name__).warning("Stored configuration ignored (invalid)")
-    state = AppState(config, language if language in SUPPORTED_LANGUAGES else "tr")
+    theme = str(settings.value("theme", DEFAULT_THEME))
+    state = AppState(config, language if language in SUPPORTED_LANGUAGES else "tr",
+                     theme if theme in THEMES else DEFAULT_THEME)
     state.report_history = [Path(p) for p in _strings(settings.value("report_history"))][:MAX_HISTORY]
     for path in _strings(settings.value("datasets")):
         if Path(path).is_dir():

@@ -15,10 +15,11 @@ from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.options import CompareOptions
 from searchingtih.gui.logs import LOG_FILE
 from searchingtih.gui.state import AppState, DatasetEntry
+from searchingtih.gui.theme import chart_theme, resolve
+from searchingtih.gui.widgets.animation import animate_tabs
 from searchingtih.gui.widgets.common import ChartView, DataTable, panel
 from searchingtih.report import charts
 from searchingtih.report.compare_render import comparison_tables
-from searchingtih.report.theme import DARK
 
 Translate = Callable[..., str]
 
@@ -50,6 +51,7 @@ class ComparePage(QWidget):
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
         self.state, self.t = state, t
+        self.charts = chart_theme(resolve(state.theme))
         self.result: ComparisonResult | None = state.comparison
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -85,6 +87,7 @@ class ComparePage(QWidget):
         inner.addWidget(self.stale)
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
+        animate_tabs(self.tabs)
         self.overview, self.class_map, self.share, self.divergence, self.size = (DataTable() for _ in range(5))
         self.share_chart, self.divergence_chart = ChartView(), ChartView()
         self.issues = QTextBrowser()
@@ -168,9 +171,9 @@ class ComparePage(QWidget):
             widget.fill(headers, _frame_rows(frame))
         headers, frame = tables["share"]
         self.share.fill(headers, _frame_rows(frame, 1))
-        self.share_chart.set_figure(charts.dataset_class_share(result.class_share, t, DARK))
+        self.share_chart.set_figure(charts.dataset_class_share(result.class_share, t, self.charts))
         if len(keys) > 2:
-            self.divergence_chart.set_figure(charts.divergence_matrix(result.divergence, keys, t, DARK))
+            self.divergence_chart.set_figure(charts.divergence_matrix(result.divergence, keys, t, self.charts))
         else:
             self.divergence_chart.set_placeholder(t("gui.compare.matrix_needs_three"))
         self.issues.setPlainText("\n".join(f"• {t(i.message_key, **i.params)}" for i in result.issues)

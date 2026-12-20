@@ -15,6 +15,7 @@ from searchingtih.core.models import TOTAL
 from searchingtih.gui.pages.other_pages import _split_name
 from searchingtih.gui.pages.results_page import model_advice_html
 from searchingtih.gui.state import AppState
+from searchingtih.gui.theme import resolve
 from searchingtih.gui.widgets.common import DataTable, panel
 
 Translate = Callable[..., str]
@@ -26,6 +27,7 @@ class BasicPage(QWidget):
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
         self.state, self.t = state, t
+        self.palette = resolve(state.theme)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
@@ -55,11 +57,11 @@ class BasicPage(QWidget):
         entry = self.state.current_entry()
         result = entry.result if entry else None
         if result is None:
-            self.model.setHtml(f"<p style='color:#8b939c'>{html.escape(self.t('gui.dashboard.no_result'))}</p>")
+            self.model.setHtml(f"<p style='color:{self.palette.muted}'>{html.escape(self.t('gui.dashboard.no_result'))}</p>")
             self.split_table.fill([], [])
             self.class_table.fill([], [])
             return
-        self.model.setHtml(model_advice_html(self.t, result))
+        self.model.setHtml(model_advice_html(self.t, result, self.palette))
         self._fill_splits(result)
         self._fill_classes(result)
 

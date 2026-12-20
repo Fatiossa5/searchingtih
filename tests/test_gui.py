@@ -20,8 +20,9 @@ matplotlib.use("QtAgg")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from searchingtih.gui import main_window as main_window_module  # noqa: E402
-from searchingtih.gui.app import stylesheet  # noqa: E402
 from searchingtih.gui.main_window import MainWindow  # noqa: E402
+from searchingtih.gui.theme import DARK_UI, LIGHT_UI, stylesheet  # noqa: E402
+from searchingtih.gui.widgets.animation import COUNT_MS  # noqa: E402
 from searchingtih.gui.widgets.common import CELL_SLACK_PX, DataTable  # noqa: E402
 from tests.fixtures.synthetic import DatasetSpec, random_split  # noqa: E402
 
@@ -50,6 +51,14 @@ def _wait(app, window: MainWindow, timeout: float = 120.0) -> None:
         app.processEvents()
 
 
+def _settle(app, ms: int) -> None:
+    """Let animations run for ``ms`` milliseconds."""
+    deadline = time.time() + ms / 1000
+    while time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+
 def _dataset(make_dataset: Callable[..., Path]) -> Path:
     rng = random.Random(2)
     return make_dataset(DatasetSpec(["a", "b"], {"train": random_split(60, 2, rng), "valid": random_split(15, 2, rng)}))
@@ -76,7 +85,9 @@ def test_analysis_runs_in_background_and_updates_pages(app, make_dataset, errors
     _wait(app, window)
     entry = window.state.current_entry()
     assert entry.status == "done" and entry.result is not None and not errors
-    assert window.results_page.card_images.value.text() == "75"
+    assert window.overlay.mode == "done"           # the finished circle is shown over the window
+    _settle(app, COUNT_MS + 200)
+    assert window.results_page.card_images.value.text() == "75"   # counted up to the final value
     assert window.results_page.results_table.rowCount() == len(entry.result.algorithms)
     basic, dist = window.basic_page, entry.result.distribution     # Basic analysis: counts per class
     assert basic.class_table.rowCount() == entry.result.dataset.num_classes
@@ -160,11 +171,12 @@ def test_table_columns_leave_room_so_text_is_not_elided(app) -> None:
     assert table.columnWidth(0) >= table.fontMetrics().horizontalAdvance(text) + CELL_SLACK_PX
 
 
-def test_stylesheet_images_resolve_to_shipped_files() -> None:
+@pytest.mark.parametrize("palette", [DARK_UI, LIGHT_UI])
+def test_stylesheet_is_filled_and_images_resolve_to_shipped_files(palette) -> None:
     import re
 
-    sheet = stylesheet()
-    assert "@ASSETS@" not in sheet
+    sheet = stylesheet(palette)
+    assert not re.search(r"@\w+@", sheet)                    # every token replaced
     urls = re.findall(r'url\("([^"]+)"\)', sheet)
     assert urls and all(Path(url).is_file() for url in urls)   # spin-box arrows; a missing file shows nothing
 
@@ -196,6 +208,110 @@ def test_validation_lists_unparseable_lines_and_status_survives_language_change(
     assert window.status_text.toolTip() != finished                          # re-translated, not reset
     assert window.status_text.toolTip() == window.t("gui.status.finished", count=len(result.recommendations),
                                                  errors=result.n_errors)
-    assert window.progress.value() == 100
+    assert window.overlay.mode == "hidden"            # rebuilt overlay is never stuck on the spinner
     assert not errors
+    window.close()
+
+
+def test_theme_switch_restyles_and_rebuilds(app) -> None:
+    window = MainWindow()
+    window.state.set_theme("light")
+    assert LIGHT_UI.page in app.styleSheet() and window.palette_ == LIGHT_UI
+    assert window.results_page.palette == LIGHT_UI                      # pages rebuilt with the new colors
+    window.state.set_theme("dark")
+    assert DARK_UI.page in app.styleSheet()
+    window.close()
+
+
+def test_settings_dialog_returns_theme_and_language(app) -> None:
+    from searchingtih.gui.settings_dialog import SettingsDialog
+
+    window = MainWindow()
+    dialog = SettingsDialog(window.state.config, "tr", window.t, lambda exc: None, window, theme="dark")
+    dialog.theme.group.button(2).click()          # "system"
+    dialog.language.group.button(1).click()       # "en"
+    dialog.run_leakage.click()
+    dialog._accept()
+    assert (dialog.result_theme, dialog.result_language) == ("system", "en")
+    assert dialog.result_config.run_leakage != window.state.config.run_leakage
+    window.close()
+
+
+def test_nav_tabs_switch_pages(app) -> None:
+    window = MainWindow()
+    window.show()
+    index = main_window_module.NAV_INDEX["reports"]
+    window.nav.button(index).click()
+    assert window.pages.currentIndex() == index and window.nav.button(index).isChecked()
+    window.close()
+
+
+def test_clicking_a_pending_dataset_in_the_sidebar_analyses_it(app, make_dataset, errors) -> None:
+    window = MainWindow()
+    window.state.add_dataset(_dataset(make_dataset))
+    window.dataset_list.itemClicked.emit(window.dataset_list.item(0))
+    assert window.runner.busy and window.overlay.mode == "running"
+    _wait(app, window)
+    assert window.state.current_entry().status == "done" and not errors
+    window.dataset_list.itemClicked.emit(window.dataset_list.item(0))    # done: no second run
+    assert not window.runner.busy
+    window.close()
+
+
+def test_overlay_spins_then_shows_done_and_fades_out(app) -> None:
+    from searchingtih.gui.widgets.overlay import CHECK_MS, DONE_HOLD_MS, FADE_MS
+
+    window = MainWindow()
+    window.show()
+    overlay = window.overlay
+    overlay.show_running("x")
+    overlay.set_progress(0.5, "stage")
+    assert overlay.isVisible() and overlay.mode == "running" and overlay.geometry() == overlay.parentWidget().rect()
+    overlay.show_done("done", "")
+    assert overlay.mode == "done" and not overlay.cancel_button.isVisible()
+    _settle(app, CHECK_MS + DONE_HOLD_MS + FADE_MS + 400)
+    assert overlay.mode == "hidden" and not overlay.isVisible()
+    window.close()
+
+
+def test_donuts_wrap_into_rows_when_narrow(app) -> None:
+    import pandas as pd
+
+    from searchingtih.report import charts
+    from searchingtih.report.theme import DARK
+    from searchingtih.gui.widgets.common import DONUT_MIN_PX, DonutView
+
+    boxes = pd.DataFrame({"train": [50, 30], "valid": [5, 3], "test": [6, 2]}, index=[0, 1])
+    splits = ["train", "valid", "test"]
+    figure = charts.class_donut(boxes, ["a", "b"], splits, lambda k, **p: k, DARK, columns=1)
+    visible = [ax for ax in figure.axes if ax.get_visible()]
+    assert len(visible) == 3 and len({round(ax.get_position().x0, 3) for ax in visible}) == 1   # one column
+    view = DonutView()
+    view.resize(DONUT_MIN_PX + 20, 400)
+    view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, lambda k, **p: k, DARK, columns), 3)
+    assert view._columns == 1
+    view.resize(DONUT_MIN_PX * 3 + 10, 400)
+    view._relayout()
+    assert view._columns == 3
+
+
+def test_overlay_restarted_during_fade_out_becomes_fully_opaque_and_takes_keys(app) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from searchingtih.gui.widgets.overlay import CHECK_MS, DONE_HOLD_MS, FADE_MS
+
+    window = MainWindow()
+    window.show()
+    overlay = window.overlay
+    overlay.show_done("done", "")
+    _settle(app, CHECK_MS + DONE_HOLD_MS + FADE_MS // 2)       # in the middle of the fade-out
+    overlay.show_running("again")
+    _settle(app, FADE_MS + 200)
+    assert overlay.mode == "running" and overlay._fade.opacity() == 1.0
+    cancelled: list = []
+    overlay.cancel_requested.connect(lambda: cancelled.append(True))
+    QTest.keyClick(overlay, Qt.Key.Key_Escape)                  # Esc cancels; keys never reach the window
+    assert cancelled
+    assert overlay._percent(42) == window.t("gui.status.percent", value=42) == "%42"   # Turkish style
     window.close()

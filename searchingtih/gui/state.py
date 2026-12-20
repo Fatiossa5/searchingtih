@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Signal
 
 from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.gui.theme import DEFAULT_THEME
 
 #: Dataset entry status (i18n: ``gui.status.<value>``).
 STATUSES = ("pending", "running", "done", "failed")
@@ -29,16 +30,18 @@ class DatasetEntry:
 
 
 class AppState(QObject):
-    """Loaded datasets, the current selection, the active configuration and the UI language."""
+    """Loaded datasets, the current selection, the active configuration, the UI language and theme."""
 
     datasets_changed = Signal()
     current_changed = Signal()
     config_changed = Signal()
     language_changed = Signal()
+    theme_changed = Signal()
     history_changed = Signal()
 
-    def __init__(self, config: AnalysisConfig | None = None, language: str = "tr") -> None:
+    def __init__(self, config: AnalysisConfig | None = None, language: str = "tr", theme: str = DEFAULT_THEME) -> None:
         super().__init__()
+        self.theme = theme                # "dark", "light" or "system" (gui.theme.THEMES)
         self.datasets: list[DatasetEntry] = []
         self.current = -1
         self.config = config or AnalysisConfig()
@@ -93,3 +96,8 @@ class AppState(QObject):
         if language != self.language:
             self.language = language
             self.language_changed.emit()
+
+    def set_theme(self, theme: str) -> None:
+        if theme != self.theme:
+            self.theme = theme
+            self.theme_changed.emit()

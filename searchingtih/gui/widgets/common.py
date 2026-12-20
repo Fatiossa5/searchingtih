@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHeaderView, QLabel, QSizePolicy, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
+from searchingtih.gui.widgets.animation import count_up
+
 CELL_SLACK_PX = 12   # extra column width: text drawn at fractional DPI (125 %) is a few px wider than measured
+#: A donut chart gets at least this much width (px); narrower canvases wrap the donuts into rows.
+DONUT_MIN_PX = 190
+#: Height per row of donuts, plus room for the legend (px).
+DONUT_ROW_PX = 250
+DONUT_LEGEND_PX = 70
 
 
 def panel(title: str | None = None) -> tuple[QFrame, QVBoxLayout, QLabel | None]:
@@ -49,6 +56,11 @@ class StatCard(QFrame):
         self.label.setText(label)
         self.value.setText(value)
 
+    def set_count(self, label: str, value: int, fmt: Callable[[int], str] = str) -> None:
+        """Show ``value`` counting up from 0."""
+        self.label.setText(label)
+        count_up(self, value, lambda v: self.value.setText(fmt(v)))
+
 
 class ChartView(QWidget):
     """Hosts a matplotlib Figure (built by searchingtih.report.charts) or a placeholder text."""
@@ -83,6 +95,44 @@ class ChartView(QWidget):
         label.setWordWrap(True)
         label.setMinimumHeight(160)
         self._replace(label)
+
+
+class DonutView(ChartView):
+    """Chart of one donut per item whose columns follow the available width (rebuilt on resize).
+
+    Its minimum height grows with the rows, so a parent must not fix its own minimum height.
+    """
+
+    def __init__(self, placeholder: str = "") -> None:
+        super().__init__(placeholder)
+        self._builder: Callable[[int], Figure] | None = None
+        self._count = 0
+        self._columns = 0
+
+    def set_donuts(self, builder: Callable[[int], Figure], count: int) -> None:
+        """``builder(columns)`` draws the figure; ``count`` donuts are laid out in rows as needed."""
+        self._builder, self._count, self._columns = builder, max(1, count), 0
+        self._relayout()
+
+    def set_placeholder(self, text: str) -> None:
+        self._builder = None
+        self.setMinimumHeight(DONUT_ROW_PX + DONUT_LEGEND_PX)
+        super().set_placeholder(text)
+
+    def _relayout(self) -> None:
+        if self._builder is None or self.width() < DONUT_MIN_PX // 2:
+            return       # not laid out yet: the first real resize draws it
+        columns = max(1, min(self._count, self.width() // DONUT_MIN_PX))
+        if columns == self._columns:
+            return
+        self._columns = columns
+        self.set_figure(self._builder(columns))
+        rows = -(-self._count // columns)
+        self.setMinimumHeight(rows * DONUT_ROW_PX + DONUT_LEGEND_PX)   # the page scrolls instead of clipping
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self, self._relayout)   # never swap the canvas inside its own resize
 
 
 class DataTable(QTableWidget):

@@ -127,11 +127,12 @@ MIN_SLICE_PCT = 2.0
 
 
 def class_donut(class_boxes: pd.DataFrame, names: Sequence[str], splits: Sequence[str], t: Translate,
-                theme: ChartTheme = LIGHT) -> Figure:
+                theme: ChartTheme = LIGHT, columns: int | None = None) -> Figure:
     """Class shares as one donut per split (same class → same color in every ring).
 
     The largest classes (at most ``MAX_SLICES``, each ≥ ``MIN_SLICE_PCT`` % of all objects) get
     the categorical slots in fixed order; every other class is summed into one gray "other" slice.
+    ``columns``: donuts per row (default: all in one row); narrow canvases wrap them into rows.
     """
     table = class_boxes[list(splits)].astype(float)
     totals = table.sum(axis=1).sort_values(ascending=False, kind="stable")
@@ -143,8 +144,14 @@ def class_donut(class_boxes: pd.DataFrame, names: Sequence[str], splits: Sequenc
     if rest:
         labels.append(f"{t('report.other')} ({len(rest)})")
         colors.append(theme.axis)
-    fig = Figure(figsize=(max(3.4, 2.9 * len(splits)), 3.9), dpi=100, facecolor=theme.surface, layout="constrained")
-    axes = fig.subplots(1, max(1, len(splits)), squeeze=False)[0]
+    count = max(1, len(splits))
+    cols = max(1, min(count, columns or count))
+    rows = -(-count // cols)
+    fig = Figure(figsize=(max(3.4, 2.9 * cols), 0.9 + 3.0 * rows), dpi=100, facecolor=theme.surface,
+                 layout="constrained")
+    axes = fig.subplots(rows, cols, squeeze=False).ravel()
+    for ax in axes[len(splits):]:
+        ax.set_visible(False)      # empty cells of the last row
     wedges = []
     for ax, split in zip(axes, splits):
         values = [float(table.at[c, split]) for c in keep] + ([float(table.loc[rest, split].sum())] if rest else [])

@@ -60,16 +60,15 @@ def test_wheel_scrolls_page_not_value() -> None:
 def test_animations_finish_and_clean_up() -> None:
     import time
 
-    from searchingtih.gui.widgets.animation import DURATION_MS, SmoothProgress, fade_in
+    from searchingtih.gui.widgets.animation import COUNT_MS, DURATION_MS, count_up, fade_in
     app = _APP
-    page, bar = QWidget(), SmoothProgress()
+    page, shown = QWidget(), []
     page.show()
-    fade_in(page)
-    bar.animate_to(60)
-    deadline = time.time() + DURATION_MS / 1000 + 2
-    while time.time() < deadline and (page.graphicsEffect() is not None or bar.value() != 60):
+    fade_in(page, slide=True)
+    count_up(page, 60, shown.append)
+    deadline = time.time() + max(DURATION_MS, COUNT_MS) / 1000 + 2
+    while time.time() < deadline and (page.graphicsEffect() is not None or shown[-1] != 60):
         app.processEvents()
-    assert page.graphicsEffect() is None and bar.value() == 60
-    bar.animate_to(10)                              # a new run jumps back immediately
-    assert bar.value() == 10
+    assert page.graphicsEffect() is None and page.pos().y() == 0      # slid back home, effect removed
+    assert shown[0] == 0 and shown[-1] == 60
     page.close()

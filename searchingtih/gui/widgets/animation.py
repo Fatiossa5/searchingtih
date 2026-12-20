@@ -1,16 +1,24 @@
-"""Light UI animations (about 250 ms): page fade-in and smooth progress bar."""
+"""Light UI animations: page and tab fade/slide-in, counting numbers."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QProgressBar, QWidget
+from collections.abc import Callable
 
-#: Duration of every UI animation (ms).
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QTimer, QVariantAnimation
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QTabWidget, QWidget
+from shiboken6 import isValid
+
+#: Duration of page / tab transitions (ms).
 DURATION_MS = 250
+#: Distance a page slides up while it fades in (px).
+SLIDE_PX = 14
+#: Duration of a counting number (ms).
+COUNT_MS = 700
 
 
-def fade_in(widget: QWidget) -> None:
-    """Fade a newly shown page in; the opacity effect is removed afterwards (charts render normally)."""
+def fade_in(widget: QWidget, slide: bool = False) -> None:
+    """Fade a newly shown widget in (optionally sliding up); the opacity effect is removed afterwards
+    so charts render normally."""
     effect = QGraphicsOpacityEffect(widget)
     effect.setOpacity(0.0)
     widget.setGraphicsEffect(effect)
@@ -19,6 +27,20 @@ def fade_in(widget: QWidget) -> None:
     animation.setStartValue(0.0)
     animation.setEndValue(1.0)
     animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+    if slide:
+        running = getattr(widget, "_slide_animation", None)
+        if running is not None and isValid(running) and running.state() == QPropertyAnimation.State.Running:
+            home = running.endValue()                # a slide is still running: its target is home
+            running.stop()                           # (deletes it: DeleteWhenStopped)
+            widget.move(home)
+        home = widget.pos()
+        move = QPropertyAnimation(widget, b"pos", widget)
+        move.setDuration(DURATION_MS)
+        move.setStartValue(home + QPoint(0, SLIDE_PX))
+        move.setEndValue(home)
+        move.setEasingCurve(QEasingCurve.Type.OutCubic)
+        widget._slide_animation = move
+        move.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
     # Remove the effect on the next event-loop turn, never inside the animation's own signal
     # (deleting the animation's target there crashes Qt); skipped if the widget is gone.
     animation.finished.connect(lambda: QTimer.singleShot(0, widget, lambda: _drop_effect(widget, effect)))
@@ -30,26 +52,23 @@ def _drop_effect(widget: QWidget, effect: QGraphicsOpacityEffect) -> None:
         widget.setGraphicsEffect(None)   # deletes the effect and its animation
 
 
-class SmoothProgress(QProgressBar):
-    """Progress bar that glides to each new value instead of jumping."""
+def animate_tabs(tabs: QTabWidget) -> None:
+    """Fade every newly selected tab of ``tabs`` in."""
+    tabs.currentChanged.connect(lambda _: tabs.isVisible() and fade_in(tabs.currentWidget()))
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._animation = QPropertyAnimation(self, b"value", self)
-        self._animation.setDuration(DURATION_MS)
-        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-    def animate_to(self, value: int) -> None:
-        """Move smoothly to ``value`` (0–100); going back (a new run) jumps."""
-        self._animation.stop()
-        if value <= self.value():
-            self.setValue(value)
-            return
-        self._animation.setStartValue(self.value())
-        self._animation.setEndValue(value)
-        self._animation.start()
-
-    def reset_to(self, value: int) -> None:
-        """Set immediately (no animation)."""
-        self._animation.stop()
-        self.setValue(value)
+def count_up(owner: QWidget, value: int, show: Callable[[int], None]) -> None:
+    """Show ``value`` counting up from 0 (``show`` receives each intermediate integer)."""
+    animation = getattr(owner, "_count_animation", None)
+    if animation is None:                     # one animation per owner, reused on every refresh
+        animation = QVariantAnimation(owner)
+        animation.setDuration(COUNT_MS)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.valueChanged.connect(lambda v: owner._count_show(int(v)))
+        owner._count_animation = animation
+    animation.stop()
+    owner._count_show = show
+    animation.setStartValue(0)
+    animation.setEndValue(int(value))
+    show(0)
+    animation.start()

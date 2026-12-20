@@ -30,7 +30,7 @@ def settings(tmp_path: Path) -> QSettings:
 def test_round_trip(settings: QSettings, tmp_path: Path) -> None:
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir(), b.mkdir()
-    state = AppState(language="en")
+    state = AppState(language="en", theme="light")
     state.add_dataset(a)
     state.add_dataset(b)
     state.select(0)
@@ -41,7 +41,7 @@ def test_round_trip(settings: QSettings, tmp_path: Path) -> None:
         geometry=dataclasses.replace(config.geometry, image_width=1920, image_height=1080)))
     save_state(settings, state)
     restored = restore_state(settings)
-    assert restored.language == "en"
+    assert restored.language == "en" and restored.theme == "light"
     assert [e.path for e in restored.datasets] == [a.resolve(), b.resolve()]
     assert restored.current == 0
     assert restored.report_history == [tmp_path / "r.html"]
@@ -52,8 +52,9 @@ def test_missing_folders_and_bad_values_fall_back(settings: QSettings, tmp_path:
     settings.setValue("datasets", [str(tmp_path / "gone")])
     settings.setValue("config", "{not json")
     settings.setValue("language", "xx")
+    settings.setValue("theme", "neon")
     restored = restore_state(settings)
-    assert restored.datasets == [] and restored.language == "tr"
+    assert restored.datasets == [] and restored.language == "tr" and restored.theme == "dark"
     assert restored.config == AppState().config
 
 

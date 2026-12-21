@@ -229,7 +229,7 @@ def test_status_bar_stage_is_retranslated_after_language_change(app, make_window
     window.runner.progress.emit("validate", 0.4, "")
     window.state.set_language("en")
     app.processEvents()
-    assert window.status_text.toolTip() == window.t("gui.status.stage_running", stage=window.t("stage.validate"))
+    assert window.status_text.accessibleName() == window.t("gui.status.stage_running", stage=window.t("stage.validate"))
     window.runner.fail("error.cancelled", {})
     window.close()
 
@@ -276,14 +276,18 @@ def test_overlay_percent_text_follows_language(app, make_window, fake, tiny) -> 
 
 # ---------------------------------------------------------------------------------------------- status bar
 def test_status_bar_has_no_percentage_or_progress_bar(app, make_window, fake, tiny) -> None:
-    """The status bar shows the stage only: no progress bar widget and no '%' while running."""
+    """The status bar shows the stage only: no '%' while running, and no progress bar while the overlay's
+    circle shows the progress (the top-bar bar appears only for an analysis sent to the background)."""
     window = make_window()
     window.show()
     window.state.add_dataset(tiny[0])
     window.start_analysis()
     window.runner.progress.emit("algorithms", 0.63, "kmeans")
     app.processEvents()
-    assert not window.findChildren(QProgressBar)
+    assert not [bar for bar in window.findChildren(QProgressBar) if bar.isVisible()]
+    window._to_background()
+    app.processEvents()
+    assert window.top_progress.isVisible() and window.top_progress.value() == 63
     assert "%" not in window.status_text.text() and "63" not in window.status_text.text()
     assert "%" not in window.ready.text()
     window.runner.fail("error.cancelled", {})
@@ -307,7 +311,7 @@ def test_second_start_while_running_is_refused(app, make_window, fake, errors, t
     window.start_analysis()
     window.start_analysis()
     assert len(window.runner.started) == 1
-    assert window.status_text.toolTip() == window.t("gui.status.already_running")
+    assert window.status_text.accessibleName() == window.t("gui.status.already_running")
     window.runner.fail("error.cancelled", {})
     window.close()
 
@@ -321,7 +325,7 @@ def test_running_dataset_cannot_be_removed_but_others_can(app, make_window, fake
     window.start_analysis()
     window.remove_dataset()
     assert len(window.state.datasets) == 1
-    assert window.status_text.toolTip() == window.t("gui.status.cannot_remove_running")
+    assert window.status_text.accessibleName() == window.t("gui.status.cannot_remove_running")
     window.state.add_dataset(other)
     window.remove_dataset()                       # 'other' is selected and not running
     assert [e.path for e in window.state.datasets] == [tiny[0].resolve()]
@@ -354,10 +358,11 @@ def test_history_empty_hint_and_rows(app, make_window, fake, tiny) -> None:
     widget = window.dataset_list.itemWidget(window.dataset_list.item(0))
     assert str(root.resolve()) in widget.toolTip()
     window.start_analysis()
-    assert window.t("gui.status.running") in _row_texts(window, 0)
+    assert window.t("gui.sidebar.running", percent=0) in _row_texts(window, 0)   # live percentage
     window.runner.finish(result)
     app.processEvents()
-    assert window.t("gui.sidebar.summary", images="3", classes=2) in _row_texts(window, 0)
+    assert any(text.startswith(window.t("gui.sidebar.summary", images="3", classes=2))   # + readiness score
+               for text in _row_texts(window, 0))
     window.state.remove_current()
     assert not window.history_empty.isHidden() and window.dataset_list.count() == 0
     window.close()
@@ -443,7 +448,7 @@ def test_system_is_dark_returns_a_bool(app) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- settings via window
-def test_open_settings_applies_theme_language_and_config(app, make_window, fake, monkeypatch) -> None:
+def test_open_settings_applies_theme_language_and_prefs(app, make_window, fake, monkeypatch) -> None:
     """Saving the settings dialog updates the state, restyles the app and rebuilds in the new language."""
     from searchingtih.gui.settings_dialog import SettingsDialog
 
@@ -451,7 +456,7 @@ def test_open_settings_applies_theme_language_and_config(app, make_window, fake,
         def exec(self) -> int:
             self.theme.group.button(1).click()        # light
             self.language.group.button(1).click()     # en
-            self.seed.setValue(42)
+            self.reduce_motion.click()
             self._accept()
             return 1
 
@@ -459,7 +464,7 @@ def test_open_settings_applies_theme_language_and_config(app, make_window, fake,
     window = make_window()
     window.open_settings()
     assert (window.state.theme, window.state.language) == ("light", "en")
-    assert window.state.config.algorithms.seed == 42
+    assert window.state.reduce_motion and window.state.show_overlay
     assert window.palette_ == LIGHT_UI and LIGHT_UI.page in app.styleSheet()
     assert window.nav.button(0).text() == window.t("gui.nav.datasets")
     window.state.set_theme("dark")
@@ -467,7 +472,7 @@ def test_open_settings_applies_theme_language_and_config(app, make_window, fake,
 
 
 def test_cancelled_settings_change_nothing(app, make_window, fake, monkeypatch) -> None:
-    """Closing the dialog with Cancel leaves theme, language and configuration untouched."""
+    """Closing the dialog with Cancel leaves theme, language, preferences and configuration untouched."""
     from searchingtih.gui.settings_dialog import SettingsDialog
 
     class Rejecting(SettingsDialog):

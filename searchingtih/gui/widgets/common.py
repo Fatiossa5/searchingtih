@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import html
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHeaderView, QLabel, QSizePolicy, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
+                               QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from searchingtih.gui.widgets.animation import count_up
+from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
 
 CELL_SLACK_PX = 12   # extra column width: text drawn at fractional DPI (125 %) is a few px wider than measured
 #: A donut chart gets at least this much width (px); narrower canvases wrap the donuts into rows.
@@ -19,6 +22,12 @@ DONUT_MIN_PX = 190
 DONUT_ROW_PX = 250
 DONUT_LEGEND_PX = 70
 
+
+
+def plain_tip(text: str) -> str:
+    """A tooltip that shows ``text`` literally: Qt would render a tooltip that looks like HTML
+    (e.g. a crafted class or folder name with ``<img src=…>``) as rich text."""
+    return "<p style='white-space:pre-wrap'>" + html.escape(text).replace("\n", "<br>") + "</p>"
 
 def panel(title: str | None = None) -> tuple[QFrame, QVBoxLayout, QLabel | None]:
     """Rounded dark panel with an optional title; returns (frame, layout, title label)."""
@@ -44,9 +53,11 @@ class StatCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 12)
         self.label = QLabel(label)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         self.label.setObjectName("cardLabel")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.value = QLabel(value)
+        self.value.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         self.value.setObjectName("cardValue")
         self.value.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.label)
@@ -136,10 +147,19 @@ class DonutView(ChartView):
 
 
 class DataTable(QTableWidget):
-    """Read-only, sortable table filled from header + row lists."""
+    """Read-only, sortable table filled from header + row lists.
+
+    With :meth:`set_context` it gets a right-click menu: copy the row, and for tables listing dataset
+    files, copy the file path and show the file in its folder.
+    """
 
     def __init__(self) -> None:
         super().__init__()
+        self._t: Callable[..., str] | None = None
+        self._root: Callable[[], Path | None] = lambda: None
+        self._file_column: int | None = None
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setAlternatingRowColors(True)
@@ -156,6 +176,9 @@ class DataTable(QTableWidget):
         self.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, value in enumerate(row):
+                if isinstance(value, QTableWidgetItem):     # prepared cell (e.g. carrying data)
+                    self.setItem(r, c, value)
+                    continue
                 item = QTableWidgetItem()
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     item.setData(Qt.ItemDataRole.DisplayRole, value)   # numeric sort
@@ -166,3 +189,87 @@ class DataTable(QTableWidget):
         self.resizeColumnsToContents()
         for column in range(self.columnCount()):   # without the slack, cells that just fit end in '…'
             self.setColumnWidth(column, self.columnWidth(column) + CELL_SLACK_PX)
+
+    def set_context(self, t: Callable[..., str], root: Callable[[], Path | None] = lambda: None,
+                    file_column: int | None = None) -> None:
+        """Enable the right-click menu; ``root()`` is the dataset folder the ``file_column`` paths are relative to."""
+        self._t, self._root, self._file_column = t, root, file_column
+
+    def row_text(self, row: int) -> str:
+        """The cells of ``row`` separated by tabs (pastes as columns in a spreadsheet)."""
+        return "\t".join(self.item(row, c).text() if self.item(row, c) else "" for c in range(self.columnCount()))
+
+    def file_of(self, row: int) -> Path | None:
+        """The dataset file named in ``row`` (or its nearest existing folder), if inside the dataset."""
+        root = self._root()
+        if root is None or self._file_column is None or self._file_column >= self.columnCount():
+            return None
+        item = self.item(row, self._file_column)
+        return dataset_file(root, item.text()) if item and item.text() else None
+
+    def _menu(self, position) -> None:
+        if self._t is None:
+            return
+        row = self.rowAt(position.y())
+        if row < 0:
+            return
+        t = self._t
+        menu = QMenu(self)
+        rows = sorted({index.row() for index in self.selectedIndexes()} | {row})
+        menu.addAction(t("gui.table.copy_row"), lambda: copy_text("\n".join(self.row_text(r) for r in rows)))
+        path = self.file_of(row)
+        if path is not None:
+            menu.addAction(t("gui.table.copy_path"), lambda: copy_text(str(path)))
+            menu.addAction(t("gui.table.reveal"), lambda: reveal(path))
+        menu.exec(self.viewport().mapToGlobal(position))
+
+
+def truncated_text(t: Callable[..., str], shown: int, total: int) -> str:
+    """'First N of M rows shown' note for a table cut at its row limit ('' when nothing was cut)."""
+    return t("gui.table.truncated", shown=shown, total=total) if total > shown else ""
+
+
+class EmptyState(QFrame):
+    """Panel shown on result pages while there is nothing to show, with the one action that helps:
+    add a dataset, or analyse the selected one."""
+
+    load_requested = Signal()
+    start_requested = Signal()
+
+    def __init__(self, t: Callable[..., str]) -> None:
+        super().__init__()
+        self.t = t
+        self.setObjectName("emptyState")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(18, 14, 18, 14)
+        self.text = QLabel()
+        self.text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+        self.text.setWordWrap(True)
+        self.button = QPushButton()
+        self.button.setObjectName("primary")
+        self.button.clicked.connect(self._clicked)
+        layout.addWidget(self.text, 1)
+        layout.addWidget(self.button)
+        self._action = ""
+
+    def update_for(self, entry) -> None:
+        """Show the message for the selected dataset entry (hidden when it has a result)."""
+        if entry is not None and entry.result is not None:
+            self.hide()
+            return
+        if entry is None:
+            text, action = self.t("gui.empty.no_dataset"), "load"
+        elif entry.status == "running":
+            text, action = self.t("gui.empty.running", name=entry.name), ""
+        elif entry.status == "stale":
+            text, action = self.t("gui.empty.stale", name=entry.name), "start"
+        else:
+            text, action = self.t("gui.empty.not_analyzed", name=entry.name), "start"
+        self._action = action
+        self.text.setText(text)
+        self.button.setText(self.t("gui.datasets.add") if action == "load" else self.t("gui.dashboard.start"))
+        self.button.setVisible(bool(action))
+        self.show()
+
+    def _clicked(self) -> None:
+        (self.load_requested if self._action == "load" else self.start_requested).emit()

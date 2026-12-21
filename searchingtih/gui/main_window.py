@@ -1,18 +1,27 @@
-"""Main window: top bar (logo + page tabs), sidebar of analysed datasets, pages, status bar and the analysis overlay."""
+"""Main window: top bar (logo + page tabs), sidebar of analysed datasets (history), pages, the
+"analysis finished" banner, status bar and the analysis overlay.
+
+Analyses run in a worker thread; the overlay can be sent to the background, so the window stays
+usable while a dataset is analysed. Results are kept in the on-disk result cache, so a dataset whose
+files did not change opens instantly in a later session.
+"""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
 import webbrowser
+from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSettings, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
+from searchingtih.core.advisor.readiness import compute_readiness
+from searchingtih.core.cache import ResultCache, fingerprint
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.gui.pages.compare_page import ComparePage
@@ -23,9 +32,11 @@ from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, Valid
 from searchingtih.gui.pages.basic_page import BasicPage
 from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
-from searchingtih.gui.state import AppState
+from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui.theme import resolve, stylesheet
-from searchingtih.gui.widgets.animation import fade_in
+from searchingtih.gui.widgets.animation import fade_in, set_reduced_motion
+from searchingtih.gui.widgets.common import plain_tip
+from searchingtih.gui.widgets.files import copy_text, reveal
 from searchingtih.gui.widgets.nav import NavBar
 from searchingtih.gui.widgets.overlay import AnalysisOverlay
 from searchingtih.gui.widgets.wheel_guard import install_wheel_guard
@@ -35,12 +46,11 @@ from searchingtih.gui.logs import LOG_FILE
 from searchingtih.report.compare_render import write_compare_report
 from searchingtih.report.render import check_output_path, write_report
 
-#: Page tabs (page key → i18n key), left to right.
+#: Page tabs (page key → i18n key), left to right; Ctrl+1 … Ctrl+7 select them.
 NAV = (("datasets", "gui.nav.datasets"), ("basic", "gui.nav.basic"), ("validation", "gui.nav.validation"),
        ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
-STATUS_COLORS = {"pending": "#6b737c", "running": "#f2b33d", "done": "#3bc4db", "failed": "#ec6263"}
 #: Width of the analysed-datasets sidebar and height of the logo in the top bar (px).
 SIDEBAR_PX = 250
 LOGO_PX = 34
@@ -48,6 +58,8 @@ LOGO_RADIUS_PX = 7
 #: Room in a sidebar row taken by the status dot and margins (name is elided to the rest) and by the list margins.
 HISTORY_TEXT_INSET_PX = 70
 HISTORY_ROW_INSET_PX = 20
+#: Keyboard shortcuts (action → key sequence; shown in tooltips).
+SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "cancel": "Esc"}
 
 
 def _asset(name: str) -> QPixmap:
@@ -58,6 +70,12 @@ def _asset(name: str) -> QPixmap:
 def app_icon() -> QIcon:
     """Window / taskbar icon (the logo's mark)."""
     return QIcon(_asset("icon.png"))
+
+
+def default_cache_dir() -> Path:
+    """Per-user folder of the result cache (never inside a dataset)."""
+    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+    return Path(base or Path.home() / ".searchingtih") / "cache"
 
 
 def _dot(color: str, size: int = 10) -> QPixmap:
@@ -96,41 +114,68 @@ def _scrolled(widget: QWidget) -> QScrollArea:
     return area
 
 
+def _number(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+def summary_of(result: AnalysisResult) -> dict:
+    """Facts of an analysis kept in the history between sessions (``DatasetEntry.summary``)."""
+    return {"analyzed_at": datetime.now().astimezone().isoformat(timespec="minutes"),
+            "images": int(result.dataset.num_label_files), "classes": int(result.dataset.num_classes),
+            "errors": int(result.n_errors), "score": float(round(compute_readiness(result).score, 1))}
+
+
 class MainWindow(QMainWindow):
-    """Owns the state and the analysis runner; rebuilds its widgets when the language changes."""
+    """Owns the state, the analysis runner and the result cache; rebuilds its widgets when the
+    language or theme changes."""
 
     def __init__(self, state: AppState | None = None, settings: QSettings | None = None,
-                 analyze_on_start: bool = False) -> None:
+                 analyze_on_start: bool = False, cache: ResultCache | None = None) -> None:
         """``settings``: where the session is saved on every change and on close (None = not saved,
         e.g. in tests), so a forced kill or crash loses nothing.
-        ``analyze_on_start``: analyse the selected (restored) dataset once the window is shown."""
+        ``analyze_on_start``: open the selected (restored) dataset once the window is shown — from the
+        result cache when its files did not change, else by analysing it.
+        ``cache``: result cache (default: the per-user cache when ``settings`` is given, else none)."""
         super().__init__()
         self.state = state or AppState()
         self.settings = settings
+        self.cache = cache if cache is not None else (ResultCache(default_cache_dir()) if settings is not None else None)
         if settings is not None:
             for signal in (self.state.datasets_changed, self.state.current_changed, self.state.config_changed,
-                           self.state.language_changed, self.state.theme_changed, self.state.history_changed):
+                           self.state.language_changed, self.state.theme_changed, self.state.history_changed,
+                           self.state.prefs_changed):
                 signal.connect(lambda: save_state(settings, self.state))
         app = QApplication.instance()
         if app is not None:
             install_wheel_guard(app)
             app.styleHints().colorSchemeChanged.connect(self._on_system_scheme)
+        set_reduced_motion(self.state.reduce_motion)
         self.runner = AnalysisRunner()
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
         self.state.datasets_changed.connect(self._refresh_dataset_list)
         self.state.current_changed.connect(self._sync_dataset_selection)
+        self.state.current_changed.connect(self._open_current)
         self.state.language_changed.connect(self._build)
         self.state.theme_changed.connect(self._apply_theme)
+        self.state.prefs_changed.connect(lambda: set_reduced_motion(self.state.reduce_motion))
         self.setWindowIcon(app_icon())
+        self.setAcceptDrops(True)                  # drop dataset folders anywhere on the window
         self.resize(1500, 950)
-        self._page_index = NAV_INDEX["algorithms"]   # start on "Algorithms", like the reference
+        # The welcome screen while nothing is loaded, else "Algorithms" like the reference.
+        self._page_index = NAV_INDEX["algorithms"] if self.state.datasets else NAV_INDEX["datasets"]
         self._status_message: tuple[str, dict] = ("gui.status.ready", {})   # re-translated on rebuild
         self._progress: tuple[float, str, str] = (0.0, "", "")   # fraction, stage, algorithm: kept on rebuild
+        self._banner_message: tuple[str, dict] | None = None      # "analysis finished" banner, kept on rebuild
+        self._backgrounded = False                 # the running analysis continues without the overlay
+        self._running_entry: DatasetEntry | None = None
+        self._running_label: QLabel | None = None
+        self._run_fingerprint: str | None = None    # dataset files as they were when the analysis started
+        self._shortcuts()
         self._apply_theme()
         if analyze_on_start and self.state.current_entry() is not None:
-            QTimer.singleShot(0, self.start_analysis)
+            QTimer.singleShot(0, self._open_on_start)
 
     # ------------------------------------------------------------------ UI
     def t(self, key: str, **params) -> str:
@@ -151,7 +196,23 @@ class MainWindow(QMainWindow):
         if self.state.theme == "system" and resolve("system") != self.palette_:
             self._apply_theme()
 
+    def _shortcuts(self) -> None:
+        """Window-wide keyboard shortcuts (created once; they survive rebuilds)."""
+        actions = {"load": self.load_dataset, "start": self.start_analysis, "report": self._top_report,
+                   "settings": self.open_settings, "cancel": self._cancel_shortcut}
+        self.shortcuts = {}
+        for name, slot in actions.items():
+            shortcut = QShortcut(QKeySequence(SHORTCUTS[name]), self)
+            shortcut.activated.connect(slot)
+            self.shortcuts[name] = shortcut
+        for index in range(len(NAV)):
+            shortcut = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
+            shortcut.activated.connect(lambda i=index: self._go(i))
+
     def _build(self) -> None:
+        previous = getattr(self, "validation_page", None)
+        if previous is not None:
+            previous.predictions.task.shutdown()   # its thread must end before the old page is deleted
         self.translator = Translator(self.state.language)
         self.setWindowTitle(f"Searchingtih — {self.t('app.tagline')}")
         root = QWidget()
@@ -163,40 +224,58 @@ class MainWindow(QMainWindow):
         body = QHBoxLayout()
         body.setSpacing(0)
         body.addWidget(self._sidebar())
+        column = QVBoxLayout()
+        column.setSpacing(0)
+        column.addWidget(self._banner())
         self.pages = QStackedWidget()
         self.dashboard = DashboardPage(self.state, self.t)
         self.dashboard.start_requested.connect(self.start_analysis)
+        self.dashboard.config_loaded.connect(self._build)
+        self.dashboard.error.connect(lambda exc: show_error(self, self.t, exc))
         self.datasets_page = DatasetsPage(self.state, self.t)
         self.datasets_page.add_requested.connect(self.load_dataset)
         self.datasets_page.remove_requested.connect(self.remove_dataset)
         self.datasets_page.analyze_requested.connect(self.start_analysis)
         self.reports_page = ReportsPage(self.state, self.t)
         self.reports_page.report_requested.connect(self.create_report)
+        self.reports_page.json_requested.connect(self.export_json)
+        self.reports_page.csv_requested.connect(self.export_csv)
         self.compare_page = ComparePage(self.state, self.t)
         self.compare_page.error.connect(lambda exc: show_error(self, self.t, exc))
         self.compare_page.report_requested.connect(self.create_compare_report)
         self.results_page = ResultsPage(self.state, self.t)
         self.basic_page = BasicPage(self.state, self.t)
-        for page in (self.datasets_page, self.basic_page, ValidationPage(self.state, self.t), self.dashboard,
+        self.validation_page = ValidationPage(self.state, self.t)
+        for page in (self.results_page, self.basic_page, self.validation_page):
+            page.load_requested.connect(self.load_dataset)
+            page.start_requested.connect(self.start_analysis)
+        for page in (self.results_page, self.basic_page):
+            page.copied.connect(self._status)
+        self.basic_page.split_panel.written.connect(lambda path: self._status("gui.status.split_written", path=path))
+        for page in (self.datasets_page, self.basic_page, self.validation_page, self.dashboard,
                      self.results_page, self.compare_page, self.reports_page):
             self.pages.addWidget(_scrolled(page))
-        body.addWidget(self.pages, 1)
+        column.addWidget(self.pages, 1)
+        body.addLayout(column, 1)
         outer.addLayout(body, 1)
         outer.addWidget(self._status_bar())
         self.setCentralWidget(root)
         self.overlay = AnalysisOverlay(root, self.palette_, self.t("gui.status.cancel"),
-                                       lambda value: self.t("gui.status.percent", value=value))
+                                       lambda value: self.t("gui.status.percent", value=value),
+                                       self.t("gui.overlay.background"))
         self.overlay.cancel_requested.connect(self.runner.cancel)
+        self.overlay.background_requested.connect(self._to_background)
         self._go(self._page_index)
         self._refresh_dataset_list()
         self._set_running(self.runner.busy)
         if self.runner.busy:
             if self._progress[1]:      # the stage name in the new language
                 self._status("gui.status.stage_running", stage=self._stage_name(*self._progress[1:]))
-            entry = getattr(self, "_running_entry", None)
-            self.overlay.show_running(self.t("gui.overlay.running", name=entry.name if entry else ""),
-                                      self._progress[0])
-            self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]))
+            if not self._backgrounded:
+                entry = self._running_entry
+                self.overlay.show_running(self.t("gui.overlay.running", name=entry.name if entry else ""),
+                                          self._progress[0])
+                self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]))
 
     def _top_bar(self) -> QWidget:
         bar = QWidget()
@@ -213,16 +292,30 @@ class MainWindow(QMainWindow):
             ratio = self.devicePixelRatioF()
             picture = picture.scaledToHeight(int(LOGO_PX * ratio), Qt.TransformationMode.SmoothTransformation)
             logo.setPixmap(_rounded(picture, LOGO_RADIUS_PX * ratio, ratio))   # the logo's dark plate as a badge
+        logo.setAccessibleName("Searchingtih")
         logo.setContentsMargins(0, 0, 0, 6)
         layout.addWidget(logo)
         layout.addSpacing(18)
         self.nav = NavBar([self.t(key) for _, key in NAV])
         self.nav.selected.connect(self._go)
+        for index in range(len(NAV)):
+            button = self.nav.button(index)
+            if button is not None:
+                button.setToolTip(f"Ctrl+{index + 1}")
         layout.addWidget(self.nav, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addStretch(1)
-        for key, slot in (("gui.top.load", self.load_dataset), ("gui.top.report", self._top_report),
-                          ("gui.top.settings", self.open_settings)):
+        # Progress of an analysis running in the background (the overlay's circle shows it otherwise).
+        self.top_progress = QProgressBar()
+        self.top_progress.setRange(0, 100)
+        self.top_progress.setFixedWidth(140)
+        self.top_progress.setAccessibleName(self.t("gui.status.working"))
+        self.top_progress.setVisible(False)
+        layout.addWidget(self.top_progress, 0, Qt.AlignmentFlag.AlignVCenter)
+        for key, slot, shortcut in (("gui.top.load", self.load_dataset, "load"),
+                                    ("gui.top.report", self._top_report, "report"),
+                                    ("gui.top.settings", self.open_settings, "settings")):
             button = QPushButton(self.t(key))
+            button.setToolTip(SHORTCUTS[shortcut])
             button.clicked.connect(slot)
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         return bar
@@ -242,14 +335,18 @@ class MainWindow(QMainWindow):
         add = QPushButton("+")
         add.setObjectName("iconButton")
         add.setFixedSize(28, 28)
-        add.setToolTip(self.t("gui.top.load"))
+        add.setToolTip(f"{self.t('gui.top.load')} ({SHORTCUTS['load']})")
+        add.setAccessibleName(self.t("gui.top.load"))
         add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.clicked.connect(self.load_dataset)
         header.addWidget(add)
         layout.addLayout(header)
         self.dataset_list = QListWidget()
         self.dataset_list.setObjectName("history")
+        self.dataset_list.setAccessibleName(self.t("gui.sidebar.history"))
         self.dataset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.dataset_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.dataset_list.customContextMenuRequested.connect(self._history_menu)
         self.dataset_list.currentRowChanged.connect(self.state.select)
         self.dataset_list.itemClicked.connect(self._on_history_clicked)
         self.history_empty = QLabel(self.t("gui.sidebar.empty"))
@@ -260,15 +357,40 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.dataset_list, 1)
         return side
 
-    def _history_item(self, entry) -> QWidget:
-        """Sidebar row: status dot, dataset name and a one-line summary (or the status)."""
+    def _history_info(self, entry: DatasetEntry) -> tuple[str, str]:
+        """The two small lines under a dataset's name: summary (or status) and when it was analysed."""
+        if entry.status == "running":
+            return self.t("gui.sidebar.running", percent=int(round(entry.progress * 100))), ""
+        summary = entry.summary
+        if entry.status == "stale":
+            first = self.t("gui.sidebar.stale")
+        elif summary:
+            first = self.t("gui.sidebar.summary", images=_number(summary.get("images", 0)),
+                           classes=summary.get("classes", 0))
+            if "score" in summary:
+                first += " · " + self.t("gui.sidebar.score", score=int(round(summary["score"])))
+        else:
+            first = self.t(f"gui.status.{entry.status}")
+        when = ""
+        if summary.get("analyzed_at"):
+            try:
+                stamp = datetime.fromisoformat(summary["analyzed_at"])
+                when = self.t("gui.sidebar.when", date=stamp.strftime("%d.%m.%Y %H:%M"))
+            except ValueError:
+                when = ""
+        return first, when
+
+    def _history_item(self, entry: DatasetEntry) -> QWidget:
+        """Sidebar row: status dot, dataset name, a summary line and the time of the last analysis."""
         row = QWidget()
         row.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(12, 8, 10, 8)
         layout.setSpacing(10)
         dot = QLabel()
-        color = self.palette_.accent if entry.status == "done" else STATUS_COLORS[entry.status]
+        palette = self.palette_
+        color = {"done": palette.accent, "running": palette.warning, "failed": palette.error,
+                 "stale": palette.warning}.get(entry.status, palette.pending)
         dot.setPixmap(_dot(color))
         dot.setFixedWidth(12)
         dot.setContentsMargins(0, 5, 0, 0)     # level with the name's first line
@@ -276,22 +398,67 @@ class MainWindow(QMainWindow):
         texts = QVBoxLayout()
         texts.setSpacing(1)
         name = QLabel()
+        name.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         name.setObjectName("historyName")
         name.ensurePolished()      # measure with the stylesheet's bold font, not the default one
         name.setText(name.fontMetrics().elidedText(entry.name, Qt.TextElideMode.ElideMiddle,
                                                    SIDEBAR_PX - HISTORY_TEXT_INSET_PX))
-        if entry.result is not None:
-            info = self.t("gui.sidebar.summary", images=f"{entry.result.dataset.num_label_files:,}".replace(",", " "),
-                          classes=entry.result.dataset.num_classes)
-        else:
-            info = self.t(f"gui.status.{entry.status}")
-        detail = QLabel(info)
+        first, when = self._history_info(entry)
+        detail = QLabel(first)
+        detail.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         detail.setObjectName("historyInfo")
         texts.addWidget(name)
         texts.addWidget(detail)
+        if when:
+            stamp = QLabel(when)
+            stamp.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+            stamp.setObjectName("historyInfo")
+            texts.addWidget(stamp)
+        if entry.status == "running":
+            self._running_label = detail
         layout.addLayout(texts, 1)
-        row.setToolTip(f"{entry.path}\n{self.t(f'gui.status.{entry.status}')}")
+        row.setToolTip(plain_tip("\n".join(part for part in (str(entry.path), self.t(f"gui.status.{entry.status}"), when)
+                                            if part)))
+        row.setAccessibleName(f"{entry.name} — {first}")
         return row
+
+    def _banner(self) -> QWidget:
+        """'Analysis finished' strip that stays until closed (the overlay's summary only flashes)."""
+        self.banner = QFrame()
+        self.banner.setObjectName("banner")
+        layout = QHBoxLayout(self.banner)
+        layout.setContentsMargins(18, 8, 10, 8)
+        self.banner_text = QLabel()
+        self.banner_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+        self.banner_text.setWordWrap(True)
+        show = QPushButton(self.t("gui.banner.show"))
+        show.setObjectName("link")
+        show.clicked.connect(lambda: self._go(NAV_INDEX["results"]))
+        close = QPushButton("×")
+        close.setObjectName("iconButton")
+        close.setFixedSize(26, 26)
+        close.setAccessibleName(self.t("gui.common.close"))
+        close.setToolTip(self.t("gui.common.close"))
+        close.clicked.connect(self._close_banner)
+        layout.addWidget(self.banner_text, 1)
+        layout.addWidget(show)
+        layout.addWidget(close)
+        self._show_banner()
+        return self.banner
+
+    def _show_banner(self, message: tuple[str, dict] | None = None) -> None:
+        if message is not None:
+            self._banner_message = message
+        if self._banner_message is None:
+            self.banner.hide()
+            return
+        key, params = self._banner_message
+        self.banner_text.setText(self.t(key, **params))
+        self.banner.show()
+
+    def _close_banner(self) -> None:
+        self._banner_message = None
+        self.banner.hide()
 
     def _status_bar(self) -> QWidget:
         bar = QWidget()
@@ -299,6 +466,7 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(18, 6, 18, 6)
         self.status_text = QLabel()
+        self.status_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         self.status_text.setObjectName("muted")
         self.status_text.setMinimumWidth(320)
         self.status_text.setMaximumWidth(900)
@@ -319,6 +487,7 @@ class MainWindow(QMainWindow):
         self.nav.set_current(index, animate=changed)
 
     def _refresh_dataset_list(self) -> None:
+        self._running_label = None
         self.dataset_list.blockSignals(True)
         self.dataset_list.clear()
         for entry in self.state.datasets:
@@ -340,38 +509,151 @@ class MainWindow(QMainWindow):
             self.dataset_list.blockSignals(False)
 
     def _on_history_clicked(self, item: QListWidgetItem) -> None:
-        """Clicking a set that has no result in this session analyses it (results are never stored)."""
+        """Clicking a set that has no usable result (never analysed, or its files changed) analyses it."""
         entry = self.state.current_entry()
-        if entry is not None and entry.status == "pending" and not self.runner.busy:
+        if entry is not None and entry.status in ("pending", "stale") and not self.runner.busy:
             self.start_analysis()
+
+    def _history_menu(self, position) -> None:
+        """Right-click menu of a sidebar row: analyse again, open its folder, copy its path, remove it."""
+        item = self.dataset_list.itemAt(position)
+        if item is None:
+            return
+        row = self.dataset_list.row(item)
+        self.state.select(row)
+        entry = self.state.current_entry()
+        if entry is None:
+            return
+        menu = QMenu(self)
+        analyse = menu.addAction(self.t("gui.sidebar.menu.analyze"), lambda: self.start_analysis(entry))
+        analyse.setEnabled(not self.runner.busy)
+        menu.addAction(self.t("gui.sidebar.menu.open_folder"), lambda: reveal(entry.path))
+        menu.addAction(self.t("gui.sidebar.menu.copy_path"),
+                       lambda: (copy_text(str(entry.path)), self._status("gui.status.copied_path")))
+        menu.addSeparator()
+        menu.addAction(self.t("gui.sidebar.menu.remove"), lambda: self.remove_dataset(entry))
+        menu.exec(self.dataset_list.viewport().mapToGlobal(position))
 
     def _set_running(self, running: bool) -> None:
         self.dashboard.set_running(running)
+        self.top_progress.setVisible(running and self._backgrounded)
+        self.top_progress.setValue(int(round(self._progress[0] * 100)) if running else 0)
         self.ready.setText(self.t("gui.status.working") if running else self.t("gui.status.idle"))
+
+    # ------------------------------------------------------------------ opening results
+    def _open_on_start(self) -> None:
+        """Show the restored dataset from the cache, or analyse it when that is not possible."""
+        entry = self.state.current_entry()
+        if entry is None:
+            return
+        self._open_current()
+        if entry.result is None and not self.runner.busy:
+            self.start_analysis()
+
+    def _open_current(self) -> None:
+        """Load the selected dataset's result from the cache if it has none in memory yet."""
+        entry = self.state.current_entry()
+        if entry is None or entry.result is not None or entry.status != "done" or self.cache is None:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = self.cache.load_unchanged(entry.path)
+            if result is None:
+                entry.previous = self.cache.load_latest(entry.path)   # for "since last analysis"
+                entry.status = "stale" if entry.previous is not None else "pending"
+            else:
+                entry.result = result
+        except Exception:  # noqa: BLE001 - a broken cache never stops the app
+            logging.getLogger(__name__).exception("Result cache could not be read")
+            entry.status = "pending"
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.state.notify_entry_changed()
+        if entry.result is not None:
+            self._status("gui.status.from_cache", name=entry.name)
 
     # ------------------------------------------------------------------ actions
     def load_dataset(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, self.t("gui.top.load"))
         if folder:
-            self.state.add_dataset(Path(folder))
-            self._status("gui.status.loaded", name=Path(folder).name)
+            self.add_folders([Path(folder)])
 
-    def start_analysis(self) -> None:
-        entry = self.state.current_entry()
+    def add_folders(self, folders: list[Path]) -> int:
+        """Add dataset folders (file dialog or drag and drop); returns how many were folders."""
+        accepted = [folder for folder in folders if folder.is_dir()]   # files are skipped
+        for folder in accepted:
+            self.state.add_dataset(folder)
+        added = len(accepted)
+        if added:
+            self._status("gui.status.loaded", name=accepted[0].name if added == 1 else str(added))
+            if self._page_index == NAV_INDEX["datasets"] and len(self.state.datasets) == added:
+                self._go(NAV_INDEX["algorithms"])     # first dataset: on to the analysis settings
+        return added
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
+        if any(url.isLocalFile() and Path(url.toLocalFile()).is_dir() for url in urls):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        folders = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        if self.add_folders(folders):
+            event.acceptProposedAction()
+        else:
+            self._status("gui.status.drop_folders_only")
+            event.ignore()
+
+    def start_analysis(self, entry: DatasetEntry | None = None) -> None:
+        entry = entry if isinstance(entry, DatasetEntry) else self.state.current_entry()
         if entry is None:
             show_error(self, self.t, ("gui.error.no_dataset", {}))
             return
         if self.runner.busy:
             self._status("gui.status.already_running")
             return
-        entry.status, entry.error = "running", ""
-        self.state.notify_entry_changed()
+        if entry.result is not None:
+            entry.previous = entry.result
+        elif entry.previous is None and self.cache is not None:
+            try:
+                entry.previous = self.cache.load_latest(entry.path)
+            except Exception:  # noqa: BLE001 - only the "since last analysis" view needs it
+                logging.getLogger(__name__).exception("Result cache could not be read")
+        entry.status, entry.error, entry.progress = "running", "", 0.0
         self._progress = (0.0, "", "")
-        self._set_running(True)
         self._running_entry = entry
-        self.overlay.show_running(self.t("gui.overlay.running", name=entry.name))
+        self._close_banner()
+        self._backgrounded = not self.state.show_overlay
+        self.state.notify_entry_changed()
+        self._set_running(True)
+        if self._backgrounded:
+            self._status("gui.status.background", name=entry.name)
+        else:
+            self.overlay.show_running(self.t("gui.overlay.running", name=entry.name))
+        self._run_fingerprint = None
+        if self.cache is not None:
+            try:      # taken before the analysis: a label edited meanwhile makes the stored result stale
+                self._run_fingerprint = fingerprint(entry.path, self.state.config)
+            except OSError:
+                logging.getLogger(__name__).warning("Dataset fingerprint failed; the result will not be cached")
         self.runner.start(entry.path, self.state.config)
         self._go(NAV_INDEX["results"])     # results appear there when the analysis finishes
+
+    def _to_background(self) -> None:
+        """Hide the overlay; the analysis goes on and its progress shows in the sidebar."""
+        self._backgrounded = True
+        self.overlay.dismiss()
+        self._set_running(self.runner.busy)
+        entry = self._running_entry
+        self._status("gui.status.background", name=entry.name if entry else "")
+
+    def _cancel_shortcut(self) -> None:
+        if self.overlay.isVisible():     # the window-wide shortcut sees Esc before the overlay does
+            self.overlay.key_pressed(escape=True)
+        elif self.runner.busy:
+            self.runner.cancel()
+            self._status("gui.status.cancelling")
 
     def _stage_name(self, stage: str, detail: str) -> str:
         """'Stage — algorithm' in the current language."""
@@ -385,29 +667,57 @@ class MainWindow(QMainWindow):
     def _on_progress(self, stage: str, fraction: float, detail: str) -> None:
         self._progress = (fraction, stage, detail)
         self._status("gui.status.stage_running", stage=self._stage_name(stage, detail))
-        self.overlay.set_progress(fraction, self._stage_text(stage, detail))
+        self.top_progress.setValue(int(round(fraction * 100)))
+        entry = self._running_entry
+        if entry is not None:
+            entry.progress = fraction
+            if self._running_label is not None:
+                self._running_label.setText(self.t("gui.sidebar.running", percent=int(round(fraction * 100))))
+        if not self._backgrounded:
+            self.overlay.set_progress(fraction, self._stage_text(stage, detail))
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
-        entry.status, entry.result = "done", result
+        entry.status, entry.result, entry.progress = "done", result, 1.0
+        entry.summary = summary_of(result)
         self._progress = (1.0, "", "")
-        self._status("gui.status.finished", count=len(result.recommendations), errors=result.n_errors)
+        message = ("gui.status.finished", {"count": len(result.recommendations), "errors": result.n_errors})
+        self._status(message[0], **message[1])
         self._set_running(False)
-        self.overlay.show_done(self.t("gui.overlay.done"),
-                               self.t("gui.status.finished", count=len(result.recommendations),
-                                      errors=result.n_errors))
+        if self.cache is not None and self._run_fingerprint is not None:
+            stamp = self._run_fingerprint
+            QTimer.singleShot(0, lambda: self._store(result, stamp))   # after the results are on screen
+        self._show_banner(("gui.banner.finished", {"name": entry.name, "count": len(result.recommendations),
+                                                   "errors": result.n_errors,
+                                                   "score": int(round(entry.summary["score"]))}))
+        if not self._backgrounded:
+            self.overlay.show_done(self.t("gui.overlay.done"), self.t(*message[:1], **message[1]))
+        self._backgrounded = False
+        if not self.isActiveWindow():
+            QApplication.alert(self)               # taskbar flash: the user may be in another window
         self.state.notify_entry_changed()
+
+    def _store(self, result: AnalysisResult, stamp: str) -> None:
+        try:
+            self.cache.store(result, fingerprint_value=stamp)
+        except Exception:  # noqa: BLE001 - a cache must never break an analysis
+            logging.getLogger(__name__).exception("Result cache could not be written")
 
     def _on_failed(self, key: str, params: dict) -> None:
         entry = self._running_entry
-        entry.status = "pending" if key == "error.cancelled" else "failed"
+        cancelled = key == "error.cancelled"
+        entry.status = ("stale" if entry.previous is not None else "pending") if cancelled else "failed"
         entry.error = self.t(key, **params)
+        entry.progress = 0.0
         self._progress = (0.0, "", "")
+        self._backgrounded = False
         self.overlay.dismiss()
         self._status(key, **params)
         self._set_running(False)
         self.state.notify_entry_changed()
-        if key != "error.cancelled":
+        if not cancelled:
+            if not self.isActiveWindow():
+                QApplication.alert(self)
             show_error(self, self.t, (key, params))
 
     def create_report(self, language: str | None) -> None:
@@ -425,30 +735,65 @@ class MainWindow(QMainWindow):
         path = choose_report_path(self, self.t, default_name)
         if path is None:
             return
+        if path.suffix.lower() != ".html":   # it is opened afterwards: never as e.g. a .bat
+            path = path.with_name(path.name + ".html")
+        if self._write(path, writer, extra_roots):
+            self.reports_page.add_history(path)
+            self._status("gui.status.report_written", path=str(path))
+            webbrowser.open(path.resolve().as_uri())
+
+    def _write(self, path: Path, writer: Callable[[Path], object], extra_roots: tuple[Path, ...] = ()) -> bool:
+        """Run ``writer(path)`` after the output-path checks; every failure becomes a message."""
         try:
             check_output_path(path, [*(d.path for d in self.state.datasets), *extra_roots])
             writer(path)
         except SearchingtihError as exc:
             show_error(self, self.t, exc)
-            return
+            return False
         except OSError:
             show_error(self, self.t, ("gui.error.save_failed", {"path": str(path)}))
-            return
+            return False
         except Exception as exc:  # noqa: BLE001 - never a traceback for the user
-            logging.getLogger(__name__).exception("Report writing failed")
+            logging.getLogger(__name__).exception("Writing an output failed")
             show_error(self, self.t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
+            return False
+        return True
+
+    def export_json(self) -> None:
+        """Save the selected dataset's results as one JSON file."""
+        from searchingtih.report.export import write_json   # noqa: PLC0415 - only when used
+
+        entry = self.state.current_entry()
+        if entry is None or entry.result is None:
+            show_error(self, self.t, ("gui.error.no_result", {}))
             return
-        self.reports_page.add_history(path)
-        self._status("gui.status.report_written", path=str(path))
-        webbrowser.open(path.resolve().as_uri())
+        path = choose_report_path(self, self.t, f"{entry.name}_results.json", "JSON (*.json)")
+        if path is not None and self._write(path, lambda p: write_json(
+                entry.result, p, self.reports_page.language.currentData() or self.state.language,
+                dataset_roots=[d.path for d in self.state.datasets])):
+            self._status("gui.status.export_written", path=str(path))
+
+    def export_csv(self) -> None:
+        """Save the selected dataset's result tables as CSV files in a chosen folder."""
+        from searchingtih.report.export import write_csv   # noqa: PLC0415 - only when used
+
+        entry = self.state.current_entry()
+        if entry is None or entry.result is None:
+            show_error(self, self.t, ("gui.error.no_result", {}))
+            return
+        folder = QFileDialog.getExistingDirectory(self, self.t("gui.reports.export_csv"))
+        if not folder:
+            return
+        target = Path(folder)
+        if self._write(target / f"{entry.name}_csv", lambda p: write_csv(
+                entry.result, p, dataset_roots=[d.path for d in self.state.datasets])):
+            self._status("gui.status.export_written", path=str(target / f"{entry.name}_csv"))
 
     def open_settings(self) -> None:
-        dialog = SettingsDialog(self.state.config, self.state.language, self.t,
-                                lambda exc: show_error(self, self.t, exc), self,
-                                dataset_roots=[d.path for d in self.state.datasets], theme=self.state.theme,
-                                palette=self.palette_)
+        dialog = SettingsDialog(self.state.language, self.t, self, theme=self.state.theme, palette=self.palette_,
+                                reduce_motion=self.state.reduce_motion, show_overlay=self.state.show_overlay)
         if dialog.exec():
-            self.state.set_config(dialog.result_config)
+            self.state.set_prefs(dialog.result_reduce_motion, dialog.result_show_overlay)
             self.state.set_theme(dialog.result_theme)
             self.state.set_language(dialog.result_language)
 
@@ -469,13 +814,20 @@ class MainWindow(QMainWindow):
                              lambda path: write_compare_report(result, path, self.state.language),
                              tuple(Path(d.root) for d in result.datasets))
 
-    def remove_dataset(self) -> None:
-        """Remove the selected dataset unless it is being analyzed."""
-        entry = self.state.current_entry()
-        if entry is not None and self.runner.busy and entry is getattr(self, "_running_entry", None):
+    def remove_dataset(self, entry: DatasetEntry | None = None) -> None:
+        """Remove a dataset (default: the selected one) unless it is being analysed; its cached result goes too."""
+        entry = entry if isinstance(entry, DatasetEntry) else self.state.current_entry()
+        if entry is None:
+            return
+        if self.runner.busy and entry is self._running_entry:
             self._status("gui.status.cannot_remove_running")
             return
-        self.state.remove_current()
+        if self.cache is not None:
+            try:
+                self.cache.remove(entry.path)
+            except Exception:  # noqa: BLE001 - removing from the list must still work
+                logging.getLogger(__name__).exception("Cached result could not be removed")
+        self.state.remove_entry(entry)
 
     def _status(self, key: str, **params) -> None:
         """Status bar message (i18n key), elided to fit; the full text is in the tooltip."""
@@ -483,10 +835,12 @@ class MainWindow(QMainWindow):
         text = self.t(key, **params)
         metrics = self.status_text.fontMetrics()
         self.status_text.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, self.status_text.maximumWidth()))
-        self.status_text.setToolTip(text)
+        self.status_text.setToolTip(plain_tip(text))
+        self.status_text.setAccessibleName(text)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.runner.shutdown()   # cancel and wait: destroying a running QThread aborts the process
+        self.validation_page.predictions.task.shutdown()
         if self.settings is not None:
             save_state(self.settings, self.state)
         super().closeEvent(event)

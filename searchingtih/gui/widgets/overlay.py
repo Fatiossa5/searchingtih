@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QPushButton, QWidget
 
 from searchingtih.gui.theme import UiPalette
+from searchingtih.gui.widgets.animation import reduced_motion
 
 #: Diameter of the circle (px).
 CIRCLE_PX = 190
@@ -22,9 +23,11 @@ DONE_HOLD_MS = 1300
 CARD_W = 520
 CARD_ABOVE_PX = 34
 CARD_BELOW_PX = 150
-#: The circle sits this much above the window center; the cancel button this far below the circle (px).
+#: The circle sits this much above the window center; the buttons this far below the circle (px).
 CIRCLE_LIFT_PX = 30
 BUTTON_GAP_PX = 78
+#: Space between the "cancel" and "continue in background" buttons (px).
+BUTTON_SPACING_PX = 12
 #: Glide of the progress ring to a new value (ms).
 PROGRESS_MS = 400
 
@@ -34,10 +37,13 @@ class AnalysisOverlay(QWidget):
     (``show_running`` / ``set_progress``), then a drawn check mark (``show_done``) before fading out."""
 
     cancel_requested = Signal()
+    background_requested = Signal()
 
     def __init__(self, parent: QWidget, palette: UiPalette, cancel_text: str,
-                 percent: Callable[[int], str] = lambda value: f"{value}%") -> None:
-        """``percent`` formats the number in the circle (translated: '%42' in Turkish)."""
+                 percent: Callable[[int], str] = lambda value: f"{value}%", background_text: str = "") -> None:
+        """``percent`` formats the number in the circle (translated: '%42' in Turkish);
+        ``background_text``: label of the button that hides the overlay while the analysis goes on
+        (no button if empty)."""
         super().__init__(parent)
         self.palette = palette
         self._percent = percent
@@ -51,6 +57,11 @@ class AnalysisOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.cancel_button = QPushButton(cancel_text, self)
         self.cancel_button.clicked.connect(self.cancel_requested)
+        self.background_button = QPushButton(background_text, self)
+        self.background_button.setObjectName("primary")
+        self.background_button.clicked.connect(self.background_requested)
+        self._has_background = bool(background_text)
+        self.setAccessibleName(cancel_text)
         self._spin = QVariantAnimation(self)
         self._spin.setStartValue(0.0)
         self._spin.setEndValue(360.0)
@@ -94,13 +105,20 @@ class AnalysisOverlay(QWidget):
         self._progress.stop()
         self._fraction = max(0.0, min(1.0, fraction))
         self.cancel_button.show()
-        self._spin.start()
+        self.background_button.setVisible(self._has_background)
+        if not reduced_motion():
+            self._spin.start()
         self._appear()
 
     def set_progress(self, fraction: float, detail: str) -> None:
         """Glide the progress ring to ``fraction`` (0–1) and show the current stage."""
         self._detail = detail
+        self.setAccessibleDescription(detail)
         self._progress.stop()
+        if reduced_motion():
+            self._fraction = max(self._fraction, min(1.0, fraction))
+            self.update()
+            return
         self._progress.setStartValue(self._fraction)
         self._progress.setEndValue(max(self._fraction, min(1.0, fraction)))
         self._progress.start()
@@ -112,8 +130,12 @@ class AnalysisOverlay(QWidget):
         self._progress.stop()
         self._mode, self._title, self._detail, self._fraction = "done", title, detail, 1.0
         self.cancel_button.hide()
+        self.background_button.hide()
         self._appear()
-        self._check_anim.start()
+        if reduced_motion():
+            self._check = 1.0
+        else:
+            self._check_anim.start()
         self._hide_timer.start(CHECK_MS + DONE_HOLD_MS)
 
     def dismiss(self) -> None:
@@ -126,10 +148,14 @@ class AnalysisOverlay(QWidget):
 
     def _appear(self) -> None:
         self.setGeometry(self.parentWidget().rect())
+        self.setAccessibleName(self._title)
         if not self.isVisible():
-            self._fade.setOpacity(0.0)
+            self._fade.setOpacity(1.0 if reduced_motion() else 0.0)
             self.show()
-        if self._fade.opacity() < 1.0:     # hidden, or caught in the middle of a fade-out
+        if reduced_motion():
+            self._fade_anim.stop()
+            self._fade.setOpacity(1.0)
+        elif self._fade.opacity() < 1.0:     # hidden, or caught in the middle of a fade-out
             self._fade_anim.stop()
             self._fade_anim.setStartValue(self._fade.opacity())
             self._fade_anim.setEndValue(1.0)
@@ -140,6 +166,9 @@ class AnalysisOverlay(QWidget):
         self.update()
 
     def _fade_out(self) -> None:
+        if reduced_motion():
+            self.dismiss()
+            return
         self._fade_anim.stop()
         self._fade_anim.setStartValue(self._fade.opacity())
         self._fade_anim.setEndValue(0.0)
@@ -174,9 +203,16 @@ class AnalysisOverlay(QWidget):
         return QRectF(center.x() - CIRCLE_PX / 2, center.y() - CIRCLE_PX / 2 - CIRCLE_LIFT_PX, CIRCLE_PX, CIRCLE_PX)
 
     def _place_button(self) -> None:
-        self.cancel_button.adjustSize()
+        """Center the visible buttons side by side under the circle's captions."""
+        buttons = [self.cancel_button] + ([self.background_button] if self._has_background else [])
+        for button in buttons:
+            button.adjustSize()
+        total = sum(b.width() for b in buttons) + BUTTON_SPACING_PX * (len(buttons) - 1)
         circle = self._circle()
-        self.cancel_button.move(int(circle.center().x() - self.cancel_button.width() / 2), int(circle.bottom() + BUTTON_GAP_PX))
+        x = circle.center().x() - total / 2
+        for button in buttons:
+            button.move(int(x), int(circle.bottom() + BUTTON_GAP_PX))
+            x += button.width() + BUTTON_SPACING_PX
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         palette = self.palette
@@ -263,12 +299,16 @@ class AnalysisOverlay(QWidget):
                          painter.fontMetrics().elidedText(self._detail, Qt.TextElideMode.ElideMiddle, int(width)))
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if event.key() == Qt.Key.Key_Escape and self._mode == "running":
+        self.key_pressed(event.key() == Qt.Key.Key_Escape)
+        event.accept()   # never passed on to the window behind
+
+    def key_pressed(self, escape: bool) -> None:
+        """Esc cancels a running analysis; any key skips the rest of the "done" pause."""
+        if escape and self._mode == "running":
             self.cancel_requested.emit()
         elif self._mode == "done":
             self._hide_timer.stop()
             self._fade_out()
-        event.accept()   # never passed on to the window behind
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         event.accept()   # the window behind stays untouched while the overlay is shown

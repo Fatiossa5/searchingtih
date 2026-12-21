@@ -29,9 +29,11 @@ small objects, position bias, etc.).
 - The only files read are label/annotation files (see [Supported label formats](#supported-label-formats)),
   `classes.txt` and `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` are also accepted).
 - **Image files are never opened.** Only image *file names* are taken from directory listings (to find images
-  without labels / labels without images); this can be switched off (`--no-image-check` or the settings).
+  without labels / labels without images); this can be switched off (`--no-image-check` or the Algorithms page).
 - YAML is read exclusively with `yaml.safe_load`; folder walks never leave the dataset root
   (symbolic links / junctions are not followed).
+- **Nothing is ever written into the dataset folder:** reports, JSON/CSV exports, split lists and the result
+  cache always go outside the dataset; a target inside it is rejected.
 
 As a consequence the tool knows nothing about pixel content, image quality or the real resolution
 (see [Known limitations](#known-limitations)).
@@ -108,14 +110,46 @@ analysis, algorithm and the report work the same way. The format used is shown o
   | `gmm` | Gaussian Mixture | Reveals classes that appear at several distinct scales (near/far). |
 
   Default selection: `kmeans`, `isolation_forest`, `lof`, `pca`. Parameters and the random seed can be changed
-  in the settings. If one algorithm fails (e.g. its package is not installed) the others still run.
+  on the Algorithms page. If one algorithm fails (e.g. its package is not installed) the others still run.
 - **Recommendation engine:** every recommendation has a severity, a category (data quality, leakage, splits,
   balance, size, position, background, outliers), a **reason** and the related files. Thresholds live in
   `searchingtih/core/advisor/rules.yaml`.
 - **Model and parameter advice:** YOLO11 (or YOLOv8) model size, `imgsz`, batch (exact value if GPU memory is
   given, otherwise a range), epoch range, patience and Ultralytics arguments that differ from the defaults;
   every decision is shown with its reason. This advice is a rule-based **starting point**, not a guarantee of the
-  best result.
+  best result. The **Copy training command** button on the Basic Analysis page copies a ready
+  `yolo detect train …` command with this advice to the clipboard (epochs = upper end of the suggested range;
+  `batch=-1` when no GPU memory is given). A dataset path containing characters a shell could interpret
+  (`$ % ! ( ) & ; | < > ' "` etc.) is replaced by the placeholder `DATASET_FOLDER/data.yaml`; settings with
+  such a value are left out of the command.
+- **Readiness score (0–100):** one explainable number for "is this dataset ready to train?". The score starts
+  at 100; error/warning/info recommendations, invalid boxes, files training would skip, class imbalance, classes
+  with few objects, leakage, split distribution shift, a missing `valid` split and too few images each subtract a
+  capped penalty. Levels: Ready to train (≥ 85), Almost ready (≥ 65), Needs work (≥ 40), Not ready; with any
+  error-level recommendation the level is at best "Almost ready". All weights and thresholds live in the
+  `readiness:` section of `rules.yaml`. The score and its reasons appear on the Results page, in the history
+  list, in the CLI output and in the JSON export (not in the HTML report).
+- **Since the last analysis:** when a dataset was analysed before, the Results page shows the change in image,
+  object, class and bad-line counts, resolved/new recommendations and the readiness score difference. Classes
+  are matched by name, not by id (a re-export may renumber them).
+- **Label-error hunting with model predictions (no images):** run your trained model with Ultralytics
+  `save_txt=True save_conf=True`; the predictions in the resulting `labels/` folder
+  (`class x_center y_center width height confidence`) are matched to the labels by file name, and suspicious
+  labels are ranked by a suspicion score in these kinds: **missed label** (a confident prediction matching no
+  box), **wrong class**, **poor box location** (weak overlap with the same class) and **spurious label** (a box
+  no prediction overlaps). Defaults: minimum confidence 0.5, match IoU 0.5. In the app on the Validation page,
+  on the command line with the `predictions` command.
+- **Leakage-safe, class-balanced split suggestion:** proposes a new train/val/test assignment that always keeps
+  duplicate label groups and files with the same name in the same split and balances class shares (iterative
+  stratification adapted to groups); leakage groups and the largest class-share deviation are shown before and
+  after. The dataset is **neither moved nor modified**: `train.txt` / `val.txt` / `test.txt` (absolute image
+  paths) and a `data.yaml` pointing to them are written to a folder **outside** the dataset. In the app on the
+  Basic Analysis page, on the command line with the `split` command.
+- **JSON / CSV export:** for scripts, CI or Excel. JSON is one summary file (stable key order, `NaN` → `null`);
+  the CSV folder holds `findings.csv`, `class_distribution.csv`, `split_summary.csv`, `recommendations.csv`,
+  `leakage_groups.csv`, `size_buckets.csv` and the algorithm tables. CSV files are UTF-8 with BOM so Excel shows
+  Turkish characters correctly; cells starting with `= + - @` get a leading `'` so they never run as formulas.
+  In the app on the Reports page, on the command line with `analyze --json FILE --csv FOLDER`.
 - **HTML report:** a single file that opens offline; Turkish or English.
 - **Multi-dataset comparison:** several datasets are compared by overview figures, class distributions and
   distribution distances (Jensen-Shannon). Classes are matched by **name**, not by id; synonyms
@@ -161,9 +195,57 @@ python -m pip install -e ".[gui,umap]"
 python -m searchingtih
 ```
 
-Running without arguments opens the app (if PySide6 is not installed the help text is printed). Sidebar:
-Datasets, Basic Analysis, Validation, Algorithms, Results, Compare, Reports. The analysis runs in the background and can be
-cancelled; the settings dialog can load and save a JSON settings file.
+Running without arguments opens the app (if PySide6 is not installed the help text is printed).
+
+- **Tabs (top bar):** Datasets, Basic Analysis, Validation, Algorithms, Results, Compare, Reports.
+- **Getting started:** with no dataset loaded a welcome screen opens; folders are added with the `+` button,
+  `Ctrl+O` or by **dragging and dropping** them onto the window. Result pages show an empty state that says what
+  to do while there is nothing to show (add a folder / analyse).
+- **History (left list):** analysed datasets are remembered between sessions. Each row shows a summary (images
+  and classes, readiness score) and the date of the last analysis. Right-click menu: **Analyse again**,
+  **Open folder**, **Copy path**, **Remove from list** (also deletes its stored result).
+- **Background analysis:** the analysis runs in a worker thread. With **Continue in background** on the
+  analysis animation (or with the animation switched off in Settings) the window stays usable; progress is shown
+  in the top bar and in the history row. When it finishes, a banner ("Show results") stays until closed; if the
+  window is in the background the taskbar alerts. `Esc` cancels the analysis.
+- **Tables:** right-click a findings table for **Copy row**, **Copy file path**, **Show in folder**. The Validation
+  page has a search over file names/descriptions and filters by finding code, severity and split; every filtered
+  row can be exported as CSV or as a file list (`.txt`, one file per line).
+- **Class details:** double-clicking a class row on the Basic Analysis page shows that class's counts per split,
+  box sizes, size groups, edge/position statistics, an object-centre heatmap and its validation findings in one
+  window.
+- **Settings:** every analysis setting (checks, thresholds, algorithms, loading/saving a JSON settings file) is in
+  one place, the **Algorithms** page. The Settings dialog (`Ctrl+,`) only holds interface preferences: theme
+  (dark / light / system), language, show the animation in the middle during an analysis (when off, the analysis
+  runs in the background right away) and reduce animations.
+
+Keyboard shortcuts:
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+O` | Add a dataset folder |
+| `F5` | Analyse the selected dataset |
+| `Ctrl+E` | Create the HTML report (the comparison report on the Compare tab) |
+| `Ctrl+,` | Settings |
+| `Ctrl+1` … `Ctrl+7` | Tabs (left to right) |
+| `Esc` | Cancel the running analysis |
+
+#### Result cache
+
+The app stores the result of every analysis in the per-user data folder (`cache/` under Qt's
+`AppLocalDataLocation`; on Windows `%LOCALAPPDATA%\Searchingtih\cache`, on Linux usually
+`~/.local/share/Searchingtih/cache`).
+
+- When a dataset is opened again and its files did not change, the result is shown from the cache **without
+  re-analysing**. "Unchanged" is decided by a fingerprint of the tool version, the settings and the file listing
+  of the dataset root: size and modification time of non-image files, **only the name** of images (images are
+  never opened, not even stat-ed).
+- If files changed, the dataset is marked "Files changed" in the history and the result pages say it is out of
+  date; clicking it analyses again. The old result is used for the "Since the last analysis" comparison.
+- The format is JSON plus compressed `.npz` arrays (`allow_pickle=False`); **no pickle**. Corrupt entries are
+  deleted and the dataset is analysed again. The 30 most recently used datasets are kept. Nothing is written into
+  the dataset.
+- The cache exists only in the desktop app; the command line always analyses.
 
 ### Command line (CLI)
 
@@ -174,7 +256,11 @@ python -m searchingtih --version
 python -m searchingtih algorithms [--lang tr|en]       # list algorithms and their descriptions
 python -m searchingtih analyze <dataset> [options]
 python -m searchingtih compare <set1> <set2> [...] [options]
+python -m searchingtih predictions <dataset> <predictions_folder> [options]
+python -m searchingtih split <dataset> [options]
 ```
+
+After writing the report, `analyze` also prints the readiness score and the reasons that lowered it.
 
 `analyze` options:
 
@@ -191,6 +277,8 @@ python -m searchingtih compare <set1> <set2> [...] [options]
 | `--balance {median,half_max,ratio}` | Class balancing target |
 | `--no-image-check` | Do not compare image file names |
 | `--no-leakage` | Skip the leakage analysis |
+| `--json FILE` | Also write a machine-readable JSON summary |
+| `--csv FOLDER` | Also write the result tables as CSV files into this folder |
 | `--quiet` | No progress output |
 
 `compare` options:
@@ -207,17 +295,41 @@ python -m searchingtih compare <set1> <set2> [...] [options]
 `compare` does not run the algorithms and uses default settings (no `--config`); without `--image-size`
 pixel values rely on the 640×640 assumption.
 
+`predictions` options (predictions folder: the `labels/` folder of an Ultralytics `save_txt=True save_conf=True` run):
+
+| Option | Description |
+|---|---|
+| `--min-confidence X` | Ignore predictions below this confidence (default 0.5) |
+| `--match-iou X` | IoU that counts as the same box (default 0.5) |
+| `--csv FILE` | Write every finding to a CSV file |
+| `--limit N` | Number of findings printed (default 20) |
+| `--lang {tr,en}` | Output language |
+
+`split` options:
+
+| Option | Description |
+|---|---|
+| `--out FOLDER` | Write `train.txt` / `val.txt` / `test.txt` and `data.yaml` to this folder (must be outside the dataset); without it only the summary is printed |
+| `--train`, `--val`, `--test` | Split shares (default 0.8 / 0.1 / 0.1; must sum to 1, `--test 0` for no test split) |
+| `--seed N` | Seed for the order of equally sized groups (default 0) |
+| `--overwrite` | Replace existing list files in `--out` |
+| `--lang {tr,en}` | Output language |
+
 Examples:
 
 ```bash
 python -m searchingtih analyze D:/data/cars --out cars_report.html
 python -m searchingtih analyze D:/data/cars --lang en --image-size 1920x1080 --gpu-vram 8 \
     --algorithms kmeans,isolation_forest,lof,pca --balance median
+python -m searchingtih analyze D:/data/cars --json cars.json --csv cars_tables
+python -m searchingtih predictions D:/data/cars runs/detect/predict/labels --csv suspects.csv
+python -m searchingtih split D:/data/cars --out D:/splits/cars --train 0.8 --val 0.1 --test 0.1
 python -m searchingtih compare D:/data/setA D:/data/setB --alias pedestrian=person
 ```
 
 Exit codes: `0` success, `1` user error (e.g. unknown algorithm, unwritable output), `2` usage error. The report
-cannot be written inside the dataset folder or over the settings file.
+and exported files cannot be written inside the dataset folder (for `predictions` also the predictions folder)
+or over the settings file.
 
 ## Settings file
 
@@ -230,7 +342,7 @@ python -m searchingtih analyze <other_set> --config settings.json      # reuse t
 ```
 
 Options given explicitly on the command line override the values in the file. Unknown fields and invalid
-values are rejected. The same file can be loaded and saved from the GUI settings dialog.
+values are rejected. The same file can be loaded and saved in the app on the Algorithms page.
 
 ## Tests
 
@@ -288,9 +400,11 @@ searchingtih/
 │   ├── discovery.py, class_names.py, parser.py, loader.py   # folder discovery, class names, label parsing
 │   ├── validation.py, distribution.py, geometry.py, leakage.py
 │   ├── algorithms/  # selectable ML algorithms + registry
-│   ├── advisor/     # recommendation rules, model advice, rules.yaml
+│   ├── advisor/     # recommendation rules, model advice, readiness score, diff to the previous analysis, rules.yaml
+│   ├── predictions.py, split_suggest.py   # label-error hunting with predictions, leakage-safe split suggestion
+│   ├── cache.py     # result cache (JSON + npz, no pickle)
 │   ├── compare.py, pipeline.py, config.py, options.py
-├── report/        # HTML report (Jinja2 templates, matplotlib charts)
+├── report/        # HTML report (Jinja2 templates, matplotlib charts), JSON/CSV export, training command
 ├── gui/           # PySide6 desktop app
 ├── i18n/          # tr.json / en.json translations
 └── cli.py         # command line
@@ -325,10 +439,16 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
 - **Images are not opened:** pixel content, blur, exposure, truly duplicated images and the image resolution
   cannot be detected. Leakage/duplicate detection relies on label content only; unlabelled (background) images
   are not part of that comparison.
-- **Resolution:** if the real resolution is not given (`--image-size` or the settings), **640×640 is assumed**
+- **Resolution:** if the real resolution is not given (`--image-size` or the Algorithms page), **640×640 is assumed**
   for pixel quantities; the report states this assumption.
-- **Recommendations are rule-based:** model/parameter advice is a starting point and should be confirmed by
-  training results.
+- **Recommendations are rule-based:** model/parameter advice and the readiness score are a starting point and
+  should be confirmed by training results.
+- **The prediction check is a list of suspects, not a verdict:** results depend on the quality of the model.
+  Ultralytics writes no file for an image without detections, so label files without a prediction file are
+  counted separately and never reported as spurious; prediction files are accepted in YOLO text format only.
+- **The split suggestion finds image paths by directory listing:** label files whose image is not found are left
+  out of the list files with a warning; without an image folder no lists can be written. Duplicate detection is
+  based on label content, so identical images with different labels cannot be grouped together.
 - **Object detection (box) labels only:** semantic segmentation masks (`.png`) are image files and are never
   read; classification (folder structure) and OCR (PaddleOCR) datasets have no boxes and are outside the scope
   of these analyses.
@@ -336,8 +456,8 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
 - **Windows Defender:** when a folder is read for the first time, real-time scanning of many small label files
   can slow the analysis noticeably; later runs are faster.
 - The `umap` algorithm does not run unless `umap-learn` is installed (the report says so).
-- `rules.yaml` thresholds can only be changed by editing the packaged file; no other rules file can be passed via
-  the CLI or the settings file.
+- `rules.yaml` thresholds (including the readiness score weights) can only be changed by editing the packaged
+  file; no other rules file can be passed via the CLI or the settings file.
 - **Log file:** the desktop app writes warnings and errors to `~/.searchingtih/searchingtih.log`.
 
 ## License

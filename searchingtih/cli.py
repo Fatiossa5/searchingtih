@@ -5,6 +5,9 @@ Examples::
     python -m searchingtih analyze D:/data/cars --out cars_report.html
     python -m searchingtih analyze D:/data/cars --lang en --image-size 1920x1080 --gpu-vram 8 \\
         --algorithms kmeans,isolation_forest,lof,pca --balance median
+    python -m searchingtih analyze D:/data/cars --json cars.json --csv cars_tables
+    python -m searchingtih predictions D:/data/cars runs/detect/predict/labels --csv suspects.csv
+    python -m searchingtih split D:/data/cars --out D:/splits/cars --train 0.8 --val 0.1 --test 0.1
     python -m searchingtih algorithms          # list algorithms with their one-sentence description
     python -m searchingtih                     # open the desktop app
 """
@@ -37,7 +40,7 @@ def _image_size(text: str) -> tuple[int, int]:
 
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser of the ``searchingtih`` command."""
-    parser = argparse.ArgumentParser(prog="searchingtih", description="Label-only YOLO dataset analysis.")
+    parser = argparse.ArgumentParser(prog="searchingtih", description="Label-only analysis of object-detection datasets (YOLO, COCO, Pascal VOC, CreateML, TF CSV, TFRecord).")
     parser.add_argument("--version", action="version", version=f"searchingtih {__version__}")
     sub = parser.add_subparsers(dest="command")
 
@@ -54,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--balance", choices=BALANCING_TARGETS, help="class balancing target")
     analyze.add_argument("--no-image-check", action="store_true", help="do not compare image file names")
     analyze.add_argument("--no-leakage", action="store_true", help="skip the leakage analysis")
+    analyze.add_argument("--json", help="also write a machine-readable JSON summary to this file")
+    analyze.add_argument("--csv", help="also write the result tables as CSV files into this folder")
     analyze.add_argument("--quiet", action="store_true", help="no progress output")
 
     comp = sub.add_parser("compare", help="analyse several dataset folders and write a comparison report")
@@ -64,6 +69,26 @@ def build_parser() -> argparse.ArgumentParser:
                       help="real image resolution used for all datasets, e.g. 1920x1080")
     comp.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE, help="report language")
     comp.add_argument("--quiet", action="store_true", help="no progress output")
+
+    pred = sub.add_parser("predictions", help="find likely label mistakes with saved model predictions")
+    pred.add_argument("path", help="dataset root folder")
+    pred.add_argument("predictions", help="folder of YOLO prediction .txt files (save_txt save_conf)")
+    pred.add_argument("--min-confidence", type=float, help="ignore predictions below this confidence (default 0.5)")
+    pred.add_argument("--match-iou", type=float, help="IoU that counts as the same box (default 0.5)")
+    pred.add_argument("--csv", help="write every finding to this CSV file")
+    pred.add_argument("--limit", type=int, default=20, help="findings printed (default 20)")
+    pred.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE, help="output language")
+
+    split = sub.add_parser("split", help="suggest a leakage-safe, class-balanced train/val/test split")
+    split.add_argument("path", help="dataset root folder")
+    split.add_argument("--out", help="write train.txt / val.txt / test.txt and data.yaml to this folder "
+                                     "(outside the dataset); without it only the summary is printed")
+    split.add_argument("--train", type=float, default=0.8, help="train share (default 0.8)")
+    split.add_argument("--val", type=float, default=0.1, help="validation share (default 0.1)")
+    split.add_argument("--test", type=float, default=0.1, help="test share, 0 for none (default 0.1)")
+    split.add_argument("--seed", type=int, default=0, help="seed for equally sized groups (default 0)")
+    split.add_argument("--overwrite", action="store_true", help="replace existing list files in --out")
+    split.add_argument("--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE, help="output language")
 
     sub.add_parser("algorithms", help="list available algorithms").add_argument(
         "--lang", choices=SUPPORTED_LANGUAGES, default=DEFAULT_LANGUAGE)
@@ -112,6 +137,11 @@ def _check_output_paths(out: Path, args: argparse.Namespace) -> None:
     check_output_path(out, [dataset], [Path(args.config)] if args.config else [], must_be_writable=True)
     if args.save_config:
         check_output_path(Path(args.save_config), [dataset], [out], must_be_writable=True)
+    inputs = [Path(p) for p in (args.config, args.save_config) if p]   # never overwrite a settings file
+    if args.json:
+        check_output_path(Path(args.json), [dataset], [out, *inputs], must_be_writable=True)
+    if args.csv:
+        check_output_path(Path(args.csv), [dataset], [out, *inputs])
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -127,6 +157,80 @@ def _analyze(args: argparse.Namespace) -> int:
     if args.save_config:   # only after a successful analysis
         save_config(config, args.save_config)
     print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=result.n_errors))
+    _print_readiness(t, result)
+    if args.json or args.csv:
+        from searchingtih.report.export import write_csv, write_json
+
+        if args.json:
+            print(t.t("cli.exported", path=str(write_json(result, Path(args.json), args.lang, [Path(args.path)]))))
+        if args.csv:
+            write_csv(result, Path(args.csv), [Path(args.path)])
+            print(t.t("cli.exported", path=str(Path(args.csv).resolve())))
+    return 0
+
+
+def _print_readiness(t: Translator, result) -> None:
+    """Readiness score, level and its main reasons."""
+    from searchingtih.core.advisor.readiness import compute_readiness
+    from searchingtih.report.commands import format_penalty
+
+    readiness = compute_readiness(result)
+    print(t.t("cli.readiness", score=round(readiness.score), level=t.t(readiness.level_key)))
+    for factor in readiness.factors:
+        print(f"  −{format_penalty(factor.penalty)}  {t.t(factor.key, **factor.params)}")
+
+
+def _predictions(args: argparse.Namespace) -> int:
+    from searchingtih.core.pipeline import run_analysis
+    from searchingtih.core.predictions import KINDS, PredictionOptions, check_predictions
+    from searchingtih.report.export import export_rows
+    from searchingtih.report.render import check_output_path
+
+    t = Translator(args.lang)
+    if args.csv:   # neither the dataset nor the prediction files may be overwritten
+        check_output_path(Path(args.csv), [Path(args.path), Path(args.predictions)], must_be_writable=True)
+    options = PredictionOptions(**{name: value for name, value in (("min_confidence", args.min_confidence),
+                                                                    ("match_iou", args.match_iou)) if value is not None})
+    config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()), run_leakage=False)   # only labels are needed
+    result = run_analysis(args.path, config)
+    check = check_predictions(result.dataset, Path(args.predictions), options, valid_mask=result.validation.valid_mask)
+    counts = check.findings["kind"].astype(str).value_counts()
+    print(t.t("gui.predictions.summary", files=check.n_matched_files, predictions=check.n_predictions,
+              unmatched=len(check.unmatched_prediction_files), without=check.files_without_predictions))
+    for kind in KINDS:
+        print(f"  {t.t(f'predictions.kind.{kind}')}: {int(counts.get(kind, 0))}")
+    for issue in check.issues:
+        print(f"  ! {t.t(issue.message_key, **issue.params)}")
+    for row in check.findings.head(max(0, args.limit)).itertuples():
+        line = f":{int(row.line)}" if row.line >= 0 else ""
+        print(f"  {float(row.score):.2f}  {t.t(f'predictions.kind.{row.kind}')}  {row.file}{line}")
+    if args.csv:
+        print(t.t("cli.exported", path=str(export_rows(check.findings, Path(args.csv),
+                                                       [Path(args.path), Path(args.predictions)]))))
+    return 0
+
+
+def _split(args: argparse.Namespace) -> int:
+    from searchingtih.core.pipeline import run_analysis
+    from searchingtih.core.split_suggest import SplitOptions, suggest_split, write_split_lists
+
+    t = Translator(args.lang)
+    options = SplitOptions(train_frac=args.train, val_frac=args.val, test_frac=args.test, seed=args.seed)
+    config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # leakage groups are needed, algorithms not
+    result = run_analysis(args.path, config)
+    suggestion = suggest_split(result, options)
+    q = suggestion.quality
+    print(t.t("gui.split.moved", moved=suggestion.n_moved, total=len(suggestion.assignment)))
+    print(t.t("gui.split.leakage", before=q.n_cross_split_groups_current, after=q.n_cross_split_groups_suggested))
+    print(t.t("gui.split.balance", before=q.max_share_diff_pp_current, after=q.max_share_diff_pp_suggested))
+    for split, row in suggestion.split_sizes.iterrows():
+        print(f"  {t.t(f'split.{split}')}: {int(row.n_images)} ({float(row.images_pct):.1f} %)")
+    issues = list(suggestion.issues)
+    if args.out:
+        paths = write_split_lists(result, suggestion, Path(args.out), overwrite=args.overwrite, issues=issues)
+        print(t.t("gui.split.written", path=str(paths["data"])))
+    for issue in issues:
+        print(f"  ! {t.t(issue.message_key, **issue.params)}")
     return 0
 
 
@@ -180,7 +284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         return run_gui()
     try:
-        handlers = {"analyze": _analyze, "compare": _compare, "algorithms": _list_algorithms}
+        handlers = {"analyze": _analyze, "compare": _compare, "algorithms": _list_algorithms,
+                    "predictions": _predictions, "split": _split}
         return handlers[args.command](args)
     except SearchingtihError as exc:
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))

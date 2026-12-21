@@ -1,29 +1,21 @@
-"""Settings dialog: theme, language, checks, key thresholds and config file import/export.
+"""Settings dialog: interface preferences only — theme, language, animations and the analysis circle.
 
-Grouped cards: Appearance (theme and language as segmented buttons), Analysis (switches) and
-Thresholds; settings-file import/export as links next to Cancel / Save.
+Every analysis setting (checks, thresholds, algorithms, settings files) lives on the Algorithms page,
+so there is exactly one place for each kind of setting.
 """
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Callable, Sequence
-from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from searchingtih.core.config import AnalysisConfig, load_config, save_config
-from searchingtih.core.errors import SearchingtihError
 from searchingtih.gui.theme import DARK_UI, DEFAULT_THEME, THEMES, UiPalette
 from searchingtih.gui.widgets.nav import ToggleSwitch
 from searchingtih.i18n import SUPPORTED_LANGUAGES
-from searchingtih.report.render import check_output_path
 
 Translate = Callable[..., str]
-#: Width of the number fields in the Thresholds card (px).
-FIELD_PX = 150
 
 
 class Segmented(QWidget):
@@ -54,18 +46,18 @@ class Segmented(QWidget):
 
 
 class SettingsDialog(QDialog):
-    """Edits a copy of the configuration; ``result_config`` / ``result_language`` / ``result_theme`` hold the outcome."""
+    """Edits the interface preferences; ``result_language`` / ``result_theme`` / ``result_reduce_motion`` /
+    ``result_show_overlay`` hold the outcome after ``exec()``."""
 
-    def __init__(self, config: AnalysisConfig, language: str, t: Translate, on_error: Callable, parent=None,
-                 dataset_roots: Sequence[Path] = (), theme: str = DEFAULT_THEME,
-                 palette: UiPalette | None = None) -> None:
+    def __init__(self, language: str, t: Translate, parent=None, theme: str = DEFAULT_THEME,
+                 palette: UiPalette | None = None, reduce_motion: bool = False, show_overlay: bool = True) -> None:
         super().__init__(parent)
-        self.t, self.on_error = t, on_error
+        self.t = t
         self.palette = palette or DARK_UI
-        self.dataset_roots = list(dataset_roots)   # settings files are never written into a dataset
         self.setWindowTitle(t("gui.settings.title"))
         self.setMinimumWidth(560)
-        self.result_config, self.result_language, self.result_theme = config, language, theme
+        self.result_language, self.result_theme = language, theme
+        self.result_reduce_motion, self.result_show_overlay = reduce_motion, show_overlay
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 20)
         layout.setSpacing(8)
@@ -78,36 +70,23 @@ class SettingsDialog(QDialog):
         layout.addLayout(self._group(t("gui.settings.group.appearance"), [
             (t("gui.settings.theme"), self.theme), (t("gui.settings.language"), self.language)]))
 
-        self.check_images = ToggleSwitch(self.palette)
-        self.run_leakage = ToggleSwitch(self.palette)
-        layout.addLayout(self._group(t("gui.settings.group.analysis"), [
-            (t("gui.settings.check_images"), self.check_images), (t("gui.settings.run_leakage"), self.run_leakage)]))
-
-        # Ranges follow the options' own validation (ValidationOptions / DistributionOptions).
-        self.iou = QDoubleSpinBox()
-        self.iou.setDecimals(3)
-        self.iou.setRange(0.001, 1.0)
-        self.iou.setSingleStep(0.05)
-        self.ratio = QDoubleSpinBox()
-        self.ratio.setDecimals(3)        # same precision as _collect: an untouched value never changes
-        self.ratio.setRange(1.01, 1000.0)
-        self.ratio.setSingleStep(0.5)
-        self.seed = QSpinBox()
-        self.seed.setRange(0, 2_147_483_647)   # the largest value a spin box can hold
-        for field in (self.iou, self.ratio, self.seed):
-            field.setFixedWidth(FIELD_PX)
-        layout.addLayout(self._group(t("gui.settings.group.thresholds"), [
-            (t("gui.settings.near_duplicate_iou"), self.iou), (t("gui.settings.consistency_ratio"), self.ratio),
-            (t("gui.settings.seed"), self.seed)]))
+        self.reduce_motion = ToggleSwitch(self.palette)
+        self.reduce_motion.setChecked(reduce_motion)
+        self.reduce_motion.setAccessibleName(t("gui.settings.reduce_motion"))
+        self.show_overlay = ToggleSwitch(self.palette)
+        self.show_overlay.setChecked(show_overlay)
+        self.show_overlay.setAccessibleName(t("gui.settings.show_overlay"))
+        layout.addLayout(self._group(t("gui.settings.group.behaviour"), [
+            (t("gui.settings.show_overlay"), self.show_overlay),
+            (t("gui.settings.reduce_motion"), self.reduce_motion)]))
+        hint = QLabel(t("gui.settings.analysis_moved"))
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addSpacing(6)
+        layout.addWidget(hint)
 
         layout.addSpacing(10)
         footer = QHBoxLayout()
-        for key, slot in (("gui.settings.load", self._load), ("gui.settings.save", self._save)):
-            button = QPushButton(t(key))
-            button.setObjectName("link")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.clicked.connect(slot)
-            footer.addWidget(button)
         footer.addStretch(1)
         cancel = QPushButton(t("gui.common.cancel"))
         cancel.clicked.connect(self.reject)
@@ -118,10 +97,9 @@ class SettingsDialog(QDialog):
         footer.addWidget(cancel)
         footer.addWidget(ok)
         layout.addLayout(footer)
-        self._show(config)
 
     def _group(self, title: str, rows: Sequence[tuple[str, QWidget]]) -> QVBoxLayout:
-        """A small caps group title above a rounded card with one 'label …… control' row per entry."""
+        """A group title above a rounded card with one 'label …… control' row per entry."""
         group = QVBoxLayout()
         group.setSpacing(6)
         label = QLabel(title)
@@ -137,6 +115,7 @@ class SettingsDialog(QDialog):
             row = QHBoxLayout()
             name = QLabel(text)
             name.setWordWrap(True)
+            name.setBuddy(control)
             row.addWidget(name, 1)
             row.addSpacing(16)
             row.addWidget(control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -144,46 +123,9 @@ class SettingsDialog(QDialog):
         group.addWidget(card)
         return group
 
-    def _show(self, config: AnalysisConfig) -> None:
-        self.check_images.setChecked(config.load.check_image_names)
-        self.run_leakage.setChecked(config.run_leakage)
-        self.iou.setValue(config.validation.near_duplicate_iou)
-        self.ratio.setValue(config.distribution.consistency_ratio)
-        self.seed.setValue(config.algorithms.seed)
-        self.result_config = config
-
-    def _collect(self) -> AnalysisConfig:
-        config = self.result_config
-        return config.replace(
-            load=dataclasses.replace(config.load, check_image_names=self.check_images.isChecked()),
-            validation=dataclasses.replace(config.validation, near_duplicate_iou=round(self.iou.value(), 3)),
-            distribution=dataclasses.replace(config.distribution, consistency_ratio=round(self.ratio.value(), 3)),
-            algorithms=dataclasses.replace(config.algorithms, seed=self.seed.value()),
-            run_leakage=self.run_leakage.isChecked())
-
-    def _load(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, self.t("gui.settings.load"), "", "JSON (*.json)")
-        if path:
-            try:
-                self._show(load_config(path))
-            except SearchingtihError as exc:
-                self.on_error(exc)
-
-    def _save(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, self.t("gui.settings.save"), "searchingtih.json", "JSON (*.json)")
-        if path:
-            try:
-                check_output_path(Path(path), self.dataset_roots)
-                save_config(self._collect(), Path(path))
-            except (SearchingtihError, OSError) as exc:
-                self.on_error(exc if isinstance(exc, SearchingtihError) else ("gui.error.save_failed", {"path": path}))
-
     def _accept(self) -> None:
-        try:
-            self.result_config = self._collect()
-        except SearchingtihError as exc:
-            self.on_error(exc)
-            return
         self.result_language = self.language.value()
         self.result_theme = self.theme.value()
+        self.result_reduce_motion = self.reduce_motion.isChecked()
+        self.result_show_overlay = self.show_overlay.isChecked()
         self.accept()

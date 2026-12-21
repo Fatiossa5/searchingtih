@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QPushButton, QWidget
 
 from searchingtih.gui.theme import UiPalette
-from searchingtih.gui.widgets.animation import DURATION_MS
+from searchingtih.gui.widgets.animation import DURATION_MS, reduced_motion
 
 #: Height of the underline under the selected tab (px).
 INDICATOR_PX = 3
@@ -69,7 +69,7 @@ class NavBar(QWidget):
         if target is None or target.width() <= 0:
             return
         self._slide.stop()
-        if animate:
+        if animate and not reduced_motion():
             self._slide.setStartValue(self.indicator.geometry())
             self._slide.setEndValue(target)
             self._slide.start()
@@ -110,6 +110,9 @@ class ToggleSwitch(QAbstractButton):
 
     def _animate(self, checked: bool) -> None:
         self._anim.stop()
+        if reduced_motion():
+            self._on_value(1.0 if checked else 0.0)
+            return
         self._anim.setStartValue(self._position)
         self._anim.setEndValue(1.0 if checked else 0.0)
         self._anim.start()

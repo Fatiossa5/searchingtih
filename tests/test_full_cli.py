@@ -285,7 +285,7 @@ def test_compare_with_invalid_image_size_value(dataset: Path, tmp_path: Path) ->
 
 
 def test_cli_module_has_no_stray_handlers() -> None:
-    """The dispatcher knows exactly the three documented commands."""
+    """The dispatcher knows exactly the documented commands."""
     sub = next(a for a in build_parser()._actions if a.dest == "command")
-    assert set(sub.choices) == {"analyze", "compare", "algorithms"}
+    assert set(sub.choices) == {"analyze", "compare", "algorithms", "predictions", "split"}
     assert callable(cli.main)

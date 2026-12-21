@@ -1,32 +1,78 @@
-"""Datasets, Validation and Reports pages (Results: results_page.py)."""
+"""Datasets (with the first-run welcome), Validation and Reports pages (Results: results_page.py)."""
 
 from __future__ import annotations
 
 import html
+import logging
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+import pandas as pd
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.gui.logs import LOG_FILE
 from searchingtih.gui.state import AppState
-from searchingtih.gui.widgets.common import DataTable, panel
+from searchingtih.gui.theme import resolve
+from searchingtih.gui.widgets.common import DataTable, EmptyState, panel, truncated_text
 from searchingtih.i18n import SUPPORTED_LANGUAGES
 
 Translate = Callable[..., str]
 MAX_TABLE_ROWS = 5000
 SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
+SEVERITIES = ("error", "warning", "info")
 
 
 def _split_name(t: Translate, split: str | None) -> str:
     return t(f"split.{split}") if split else ""
 
 
+def dataset_roots(state: AppState) -> list[Path]:
+    """Folders nothing may be written into (every loaded dataset)."""
+    return [entry.path for entry in state.datasets]
+
+
+class Welcome(QWidget):
+    """First-run screen: what the tool does and the one button that starts it (or drop a folder)."""
+
+    load_requested = Signal()
+
+    def __init__(self, t: Translate) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 60, 40, 40)
+        layout.setSpacing(14)
+        layout.addStretch(1)
+        title = QLabel(t("gui.welcome.title"))
+        title.setObjectName("welcomeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        text = QLabel(t("gui.welcome.text"))
+        text.setWordWrap(True)
+        text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        text.setObjectName("welcomeText")
+        button = QPushButton(t("gui.welcome.choose"))
+        button.setObjectName("primary")
+        button.setMinimumWidth(260)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(self.load_requested)
+        hint = QLabel(t("gui.welcome.hint"))
+        hint.setObjectName("muted")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        for widget in (title, text):
+            layout.addWidget(widget)
+        layout.addSpacing(8)
+        layout.addWidget(button, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hint)
+        layout.addStretch(2)
+        self.button = button
+
+
 class DatasetsPage(QWidget):
-    """Loaded datasets and the structure of the selected one."""
+    """Loaded datasets and the structure of the selected one; the welcome screen while none is loaded."""
 
     add_requested = Signal()
     remove_requested = Signal()
@@ -35,9 +81,14 @@ class DatasetsPage(QWidget):
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
         self.state, self.t = state, t
+        self.palette = resolve(state.theme)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
+        self.welcome = Welcome(t)
+        self.welcome.load_requested.connect(self.add_requested)
+        layout.addWidget(self.welcome)
         frame, inner, _ = panel(t("gui.datasets.title"))
+        self.frame = frame
         buttons = QHBoxLayout()
         for key, slot in (("gui.datasets.add", self.add_requested.emit), ("gui.datasets.remove", self.remove_requested.emit),
                           ("gui.datasets.analyze", self.analyze_requested.emit)):
@@ -50,15 +101,26 @@ class DatasetsPage(QWidget):
         self.info.setWordWrap(True)
         inner.addWidget(self.info)
         self.splits = DataTable()
+        self.splits.setAccessibleName(t("report.col.split"))
+        self.splits.set_context(t)
         inner.addWidget(self.splits)
         self.issues = DataTable()
+        self.issues.setAccessibleName(t("gui.datasets.load_issues"))
+        self.issues.set_context(t, self._root, file_column=2)
         inner.addWidget(QLabel(t("gui.datasets.load_issues")))
         inner.addWidget(self.issues, 1)
         layout.addWidget(frame)
         state.current_changed.connect(self.refresh)
+        state.datasets_changed.connect(self.refresh)
         self.refresh()
 
+    def _root(self) -> Path | None:
+        entry = self.state.current_entry()
+        return entry.path if entry else None
+
     def refresh(self) -> None:
+        self.welcome.setVisible(not self.state.datasets)
+        self.frame.setVisible(bool(self.state.datasets))
         entry = self.state.current_entry()
         if entry is None:
             self.info.setText(self.t("gui.datasets.empty"))
@@ -68,7 +130,7 @@ class DatasetsPage(QWidget):
         status = self.t(f"gui.status.{entry.status}")
         text = f"<b>{html.escape(entry.name)}</b> — {html.escape(str(entry.path))}<br>{status}"
         if entry.error:
-            text += f"<br><span style='color:#ec6263'>{html.escape(entry.error)}</span>"
+            text += f"<br><span style='color:{self.palette.error}'>{html.escape(entry.error)}</span>"
         result = entry.result
         if result is not None:
             source = result.dataset.classes.source
@@ -95,37 +157,94 @@ class DatasetsPage(QWidget):
 
 
 class ValidationPage(QWidget):
-    """Box findings and dataset-level validation issues, filterable by code."""
+    """Box findings (searchable, filterable by code / severity / split, exportable) and dataset-level
+    validation issues; below them the check of the labels against model predictions."""
+
+    load_requested = Signal()
+    start_requested = Signal()
 
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
         self.state, self.t = state, t
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
+        self.empty = EmptyState(t)
+        self.empty.load_requested.connect(self.load_requested)
+        self.empty.start_requested.connect(self.start_requested)
+        layout.addWidget(self.empty)
         frame, inner, _ = panel(t("gui.validation.title"))
+        filters = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(t("gui.validation.search"))
+        self.search.setAccessibleName(t("gui.validation.search"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._fill_findings)
         self.filter = QComboBox()
+        self.filter.setAccessibleName(t("gui.validation.filter_code"))
         self.filter.currentIndexChanged.connect(self._fill_findings)
-        inner.addWidget(self.filter)
+        self.severity_filter = QComboBox()
+        self.severity_filter.setAccessibleName(t("report.col.severity"))
+        self.severity_filter.addItem(t("gui.validation.all_severities"), "")
+        for severity in SEVERITIES:
+            self.severity_filter.addItem(t(f"severity.{severity}"), severity)
+        self.severity_filter.currentIndexChanged.connect(self._fill_findings)
+        self.split_filter = QComboBox()
+        self.split_filter.setAccessibleName(t("report.col.split"))
+        self.split_filter.currentIndexChanged.connect(self._fill_findings)
+        self.export_button = QPushButton(t("gui.validation.export"))
+        self.export_button.setToolTip(t("gui.validation.export_tip"))
+        self.export_button.clicked.connect(self._export)
+        filters.addWidget(self.search, 2)
+        filters.addWidget(self.filter, 2)
+        filters.addWidget(self.severity_filter, 1)
+        filters.addWidget(self.split_filter, 1)
+        filters.addWidget(self.export_button)
+        inner.addLayout(filters)
         self.findings = DataTable()
+        self.findings.setAccessibleName(t("gui.validation.title"))
+        self.findings.set_context(t, self._root, file_column=2)
+        self.findings.setMinimumHeight(260)
         inner.addWidget(self.findings, 2)
+        self.findings_note = QLabel()
+        self.findings_note.setObjectName("muted")
+        inner.addWidget(self.findings_note)
         inner.addWidget(QLabel(t("report.issues")))
         self.issues = DataTable()
+        self.issues.setAccessibleName(t("report.issues"))
+        self.issues.set_context(t, self._root, file_column=2)
+        self.issues.setMinimumHeight(160)
         inner.addWidget(self.issues, 1)
         layout.addWidget(frame)
+        from searchingtih.gui.pages.tools_panels import PredictionPanel   # noqa: PLC0415 - avoids an import cycle
+        self.predictions = PredictionPanel(state, t)
+        layout.addWidget(self.predictions)
+        self._filtered = pd.DataFrame()
         state.current_changed.connect(self.refresh)
         self.refresh()
+
+    def _root(self) -> Path | None:
+        entry = self.state.current_entry()
+        return entry.path if entry else None
 
     def refresh(self) -> None:
         entry = self.state.current_entry()
         result = entry.result if entry else None
+        self.empty.update_for(entry)
         self.filter.blockSignals(True)
+        self.split_filter.blockSignals(True)
         self.filter.clear()
         self.filter.addItem(self.t("gui.validation.all"), "")
+        self.split_filter.clear()
+        self.split_filter.addItem(self.t("gui.validation.all_splits"), "")
         if result is not None:
             for code, count in result.validation.counts_by_code().items():
                 if (result.validation.findings["code"] == code).any():
                     self.filter.addItem(f"{self.t(f'finding.{code}')} ({count})", code)
+            for split in result.dataset.splits:
+                self.split_filter.addItem(_split_name(self.t, split), split)
         self.filter.blockSignals(False)
+        self.split_filter.blockSignals(False)
         self._fill_findings()
         if result is None:
             self.issues.fill([], [])
@@ -139,30 +258,86 @@ class ValidationPage(QWidget):
                            f"{i.file}:{i.line}" if i.file and i.line else i.file or "",
                            self.t(i.message_key, **i.params)] for i in issues])
 
-    def _fill_findings(self, *_: object) -> None:
+    def _message(self, row) -> str:
+        related = "" if row.related_line is None or str(row.related_line) == "<NA>" else int(row.related_line)
+        return self.t(f"issue.{row.code}", related_line=related, value=row.value, class_id=row.class_id)
+
+    def filtered_findings(self) -> pd.DataFrame:
+        """The findings matching the current filters, with a translated ``message`` column."""
         entry = self.state.current_entry()
         result = entry.result if entry else None
         if result is None:
-            self.findings.fill([], [])
-            return
+            return pd.DataFrame()
         findings = result.validation.findings
-        code = self.filter.currentData()
+        code, severity, split = (self.filter.currentData(), self.severity_filter.currentData(),
+                                 self.split_filter.currentData())
         if code:
             findings = findings[findings["code"] == code]
-        rows = []
-        for row in findings.head(MAX_TABLE_ROWS).itertuples():
-            related = "" if row.related_line is None or str(row.related_line) == "<NA>" else int(row.related_line)
-            rows.append([self.t(f"severity.{row.severity}"), _split_name(self.t, str(row.split)), row.file,
-                         int(row.line), self.t(f"issue.{row.code}", related_line=related, value=row.value,
-                                               class_id=row.class_id)])
+        if severity:
+            findings = findings[findings["severity"].astype(str) == severity]
+        if split:
+            findings = findings[findings["split"].astype(str) == split]
+        findings = findings.copy()
+        findings["message"] = [self._message(row) for row in findings.itertuples()]
+        needle = self.search.text().strip().casefold()
+        if needle:
+            text = findings["file"].astype(str).str.casefold() + " " + findings["message"].str.casefold()
+            findings = findings[text.str.contains(needle, regex=False)]
+        return findings
+
+    def _fill_findings(self, *_: object) -> None:
+        findings = self.filtered_findings()
+        self._filtered = findings
+        if findings.empty and not len(findings.columns):
+            self.findings.fill([], [])
+            self.findings_note.setText("")
+            self.export_button.setEnabled(False)
+            return
+        rows = [[self.t(f"severity.{row.severity}"), _split_name(self.t, str(row.split)), row.file, int(row.line),
+                 row.message] for row in findings.head(MAX_TABLE_ROWS).itertuples()]
         self.findings.fill([self.t("report.col.severity"), self.t("report.col.split"), self.t("report.col.file"),
                             self.t("report.col.line"), self.t("report.col.message")], rows)
+        self.findings_note.setText(truncated_text(self.t, len(rows), len(findings)))
+        self.export_button.setEnabled(len(findings) > 0)
+
+    def _export(self) -> None:
+        save_rows(self, self.t, self._filtered, dataset_roots(self.state), "findings")
+
+
+def save_rows(parent: QWidget, t: Translate, rows: pd.DataFrame, roots: Sequence[Path], name: str) -> Path | None:
+    """Ask for a .csv / .txt file and write ``rows`` there (every row, not only the shown ones)."""
+    from searchingtih.report.export import export_rows   # noqa: PLC0415 - report layer only when used
+    from searchingtih.report.render import check_output_path   # noqa: PLC0415
+
+    if rows is None or rows.empty:
+        return None
+    path, _ = QFileDialog.getSaveFileName(parent, t("gui.validation.export"), f"{name}.csv",
+                                          t("gui.export.filter_rows"))
+    if not path:
+        return None
+    target = Path(path)
+    try:
+        check_output_path(target, list(roots))
+        export_rows(rows, target)
+    except SearchingtihError as exc:
+        show_error(parent, t, exc)
+        return None
+    except OSError:
+        show_error(parent, t, ("gui.error.save_failed", {"path": str(target)}))
+        return None
+    except Exception as exc:  # noqa: BLE001 - never a traceback for the user
+        logging.getLogger(__name__).exception("Export failed")
+        show_error(parent, t, ("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)}))
+        return None
+    return target
 
 
 class ReportsPage(QWidget):
-    """Generate the HTML report of the selected dataset."""
+    """Generate the HTML report of the selected dataset, or export its results as JSON / CSV."""
 
     report_requested = Signal(str)
+    json_requested = Signal()
+    csv_requested = Signal()
 
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
@@ -181,13 +356,25 @@ class ReportsPage(QWidget):
         self.language.setCurrentIndex(SUPPORTED_LANGUAGES.index(state.language))
         button = QPushButton(t("gui.reports.create"))
         button.setObjectName("primary")
+        button.setToolTip(t("gui.shortcut.report"))
         button.clicked.connect(lambda: self.report_requested.emit(self.language.currentData()))
         row.addWidget(QLabel(t("gui.reports.language")))
         row.addWidget(self.language)
         row.addWidget(button)
+        row.addSpacing(16)
+        for key, signal in (("gui.reports.export_json", self.json_requested),
+                            ("gui.reports.export_csv", self.csv_requested)):
+            export = QPushButton(t(key))
+            export.clicked.connect(signal)
+            row.addWidget(export)
         row.addStretch(1)
         inner.addLayout(row)
+        export_note = QLabel(t("gui.reports.export_note"))
+        export_note.setWordWrap(True)
+        export_note.setObjectName("muted")
+        inner.addWidget(export_note)
         self.history = QListWidget()
+        self.history.setAccessibleName(t("gui.reports.history"))
         self.history.itemDoubleClicked.connect(lambda item: _open_report(Path(item.text())))
         inner.addWidget(QLabel(t("gui.reports.history")))
         inner.addWidget(self.history, 1)
@@ -208,9 +395,9 @@ def _open_report(path: Path) -> None:
         webbrowser.open(path.as_uri())
 
 
-def choose_report_path(parent: QWidget, t: Translate, default_name: str) -> Path | None:
+def choose_report_path(parent: QWidget, t: Translate, default_name: str, file_filter: str = "HTML (*.html)") -> Path | None:
     """Ask where to save the report."""
-    path, _ = QFileDialog.getSaveFileName(parent, t("gui.reports.save_as"), default_name, "HTML (*.html)")
+    path, _ = QFileDialog.getSaveFileName(parent, t("gui.reports.save_as"), default_name, file_filter)
     return Path(path) if path else None
 
 

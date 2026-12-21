@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
@@ -11,18 +12,32 @@ from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.gui.theme import DEFAULT_THEME
 
-#: Dataset entry status (i18n: ``gui.status.<value>``).
-STATUSES = ("pending", "running", "done", "failed")
+#: Dataset entry status (i18n: ``gui.status.<value>``); ``stale``: analysed before, files changed since.
+STATUSES = ("pending", "running", "done", "failed", "stale")
 
 
 @dataclass
 class DatasetEntry:
-    """A dataset folder loaded into the app and its latest analysis."""
+    """A dataset folder loaded into the app and its latest analysis.
+
+    Attributes:
+        path: Resolved dataset folder.
+        status: One of :data:`STATUSES`.
+        result: Latest analysis result in memory (from this session or the result cache).
+        error: Translated failure message of the last attempt.
+        summary: Saved facts of the last analysis (``analyzed_at`` ISO time, ``images``, ``classes``,
+            ``errors``, ``score``); kept between sessions so the history shows them before any loading.
+        previous: The result the latest analysis replaced (for "since last analysis").
+        progress: Overall progress 0–1 while running.
+    """
 
     path: Path
     status: str = "pending"
     result: AnalysisResult | None = None
     error: str = ""
+    summary: dict[str, Any] = field(default_factory=dict)
+    previous: AnalysisResult | None = None
+    progress: float = 0.0
 
     @property
     def name(self) -> str:
@@ -38,6 +53,7 @@ class AppState(QObject):
     language_changed = Signal()
     theme_changed = Signal()
     history_changed = Signal()
+    prefs_changed = Signal()
 
     def __init__(self, config: AnalysisConfig | None = None, language: str = "tr", theme: str = DEFAULT_THEME) -> None:
         super().__init__()
@@ -49,6 +65,8 @@ class AppState(QObject):
         self.report_history: list[Path] = []
         self.comparison = None            # ComparisonResult of the Compare page
         self.compare_aliases = ""
+        self.reduce_motion = False        # "Reduce animations" setting
+        self.show_overlay = True          # show the big analysis circle (else analyses run in the background)
 
     def current_entry(self) -> DatasetEntry | None:
         """The selected dataset, if any."""
@@ -96,6 +114,20 @@ class AppState(QObject):
         if language != self.language:
             self.language = language
             self.language_changed.emit()
+
+    def set_prefs(self, reduce_motion: bool, show_overlay: bool) -> None:
+        """Interface behaviour settings (not part of the analysis configuration)."""
+        if (reduce_motion, show_overlay) != (self.reduce_motion, self.show_overlay):
+            self.reduce_motion, self.show_overlay = reduce_motion, show_overlay
+            self.prefs_changed.emit()
+
+    def remove_entry(self, entry: DatasetEntry) -> None:
+        """Remove a given dataset (e.g. from the sidebar's context menu)."""
+        for index, candidate in enumerate(self.datasets):
+            if candidate is entry:
+                self.select(index)
+                self.remove_current()
+                return
 
     def set_theme(self, theme: str) -> None:
         if theme != self.theme:

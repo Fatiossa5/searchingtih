@@ -84,6 +84,10 @@ QTabBar::tab:hover { color: @text@; }
 QTabBar::tab:selected { color: @accent@; background: @panel@; }
 QTabBar QToolButton { background: @panel@; border: 1px solid @border@; color: @text_soft@; }
 
+QFrame#banner { background: @accent_bg@; border-bottom: 1px solid @hover_border@; }
+QFrame#emptyState { background: @accent_bg@; border: 1px solid @hover_border@; border-radius: 10px; }
+QLabel#welcomeTitle { color: @text_strong@; font-size: 26px; font-weight: 650; }
+QLabel#welcomeText { color: @text_soft@; font-size: 14px; }
 QFrame#settingsCard { background: @field@; border: 1px solid @panel_border@; border-radius: 10px; }
 QLabel#settingsHeading { color: @text_strong@; font-size: 20px; font-weight: 650; }
 QLabel#settingsGroup { color: @accent@; font-size: 12px; font-weight: 700; }

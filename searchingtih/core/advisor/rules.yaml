@@ -74,3 +74,26 @@ model:
   augment:
     position_bias: {translate: 0.2}           # Ultralytics default translate is 0.1
     few_images: {degrees: 5.0, mixup: 0.1}    # defaults: degrees 0.0, mixup 0.0
+
+readiness:
+  # "Is this dataset ready to train?" score: starts at 100, every factor subtracts a capped penalty.
+  levels:                         # minimum score of each level; below needs_work → not_ready
+    ready: 85
+    almost: 65
+    needs_work: 40
+  max_level_with_errors: almost   # any error-level recommendation → never better than this level
+  no_labels_penalty: 100          # no label files or no valid object at all
+  # Recommendations counted by severity (codes scored by a dedicated factor below are skipped)
+  errors: {per_item: 15.0, cap: 45.0}
+  warnings: {per_item: 3.0, cap: 15.0}
+  infos: {per_item: 0.5, cap: 3.0}
+  scored_separately: [fix_corrupt_labels, remove_leakage_exact, missing_valid_split, add_class_samples,
+                      split_distribution_shift]
+  invalid_boxes: {per_pct: 2.0, cap: 20.0}    # per percent of boxes failing a hard check
+  dropped_files: {per_pct: 3.0, cap: 25.0}    # per percent of label files training would skip
+  imbalance: {start_ratio: 3.0, per_doubling: 3.0, cap: 12.0}   # per_doubling × log2(train ratio / start_ratio)
+  few_objects: {min_objects: 50, per_class: 2.0, cap: 12.0}     # train classes with 1…min_objects-1 objects
+  leakage: {per_pct: 4.0, cap: 25.0}          # per percent of evaluation files that copy another split (exact)
+  split_shift: {small: 0.0, medium: 3.0, large: 8.0, cap: 16.0} # per evaluation split, by shift level
+  missing_valid: 15.0             # train split without a validation split
+  few_images: {min_images: 500, cap: 15.0}    # cap × (1 − train images / min_images) below min_images

@@ -55,6 +55,10 @@ class UiPalette:
     note_bg: str         # disclaimer box behind model advice
     backdrop: str        # dimmed window behind the analysis overlay (RGBA hex)
     arrow: str           # spin-box arrow image suffix ("" or "_light")
+    error: str           # severity / status colors, readable on ``field`` (WCAG AA in the light theme)
+    warning: str
+    info: str
+    pending: str         # status dot of a dataset that has no result yet
 
 
 DARK_UI = UiPalette(
@@ -63,7 +67,8 @@ DARK_UI = UiPalette(
     button="#14181d", text="#e6e8eb", text_strong="#f2f4f6", text_soft="#c3c9cf", muted="#8b939c",
     disabled="#59616a", accent="#3bc4db", accent_hover="#58d0e3", accent_ink="#041014", accent_soft="#10303a",
     accent_bg="#0f1a1e", hover_bg="#10141a", hover_border="#2a7d8c", indicator="#3a424b",
-    primary_off_bg="#1d4a52", primary_off_text="#5d7f86", note_bg="#2a2410", backdrop="#b0050607", arrow="")
+    primary_off_bg="#1d4a52", primary_off_text="#5d7f86", note_bg="#2a2410", backdrop="#b0050607", arrow="",
+    error="#ec6263", warning="#e0a326", info="#3b8eea", pending="#6b737c")
 
 LIGHT_UI = UiPalette(
     name="light", page="#f3f5f7", bar="#ffffff", line="#e2e6ea", sidebar="#fbfcfd", panel="#ffffff",
@@ -72,7 +77,7 @@ LIGHT_UI = UiPalette(
     disabled="#a3abb3", accent="#1594aa", accent_hover="#1aa7bf", accent_ink="#ffffff", accent_soft="#d6f0f5",
     accent_bg="#e9f7fa", hover_bg="#eef2f5", hover_border="#7fc6d3", indicator="#aeb6be",
     primary_off_bg="#b9dfe6", primary_off_text="#ffffff", note_bg="#fff3d1", backdrop="#a0e9edf1",
-    arrow="_light")
+    arrow="_light", error="#c62828", warning="#8a5a00", info="#1f62d0", pending="#7b858f")
 
 
 def system_is_dark() -> bool:

@@ -30,9 +30,11 @@ sızıntı, küçük nesneler, konum yanlılığı vb.) bulmak için tasarlanmı
   `classes.txt` ve `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` de kabul edilir).
 - **Görsel dosyaları asla açılmaz.** Görsellerden yalnızca *dosya adları* klasör listesinden alınır
   (etiketi olmayan görseli / görseli olmayan etiketi bulmak için); bu da kapatılabilir
-  (`--no-image-check` veya ayarlar).
+  (`--no-image-check` veya Algoritmalar sayfası).
 - YAML yalnızca `yaml.safe_load` ile okunur; klasör taraması veri seti kökünün dışına çıkmaz
   (sembolik bağlantı / junction izlenmez).
+- **Veri seti klasörüne hiçbir şey yazılmaz:** rapor, JSON/CSV dışa aktarımı, bölme listeleri ve sonuç
+  önbelleği her zaman veri setinin dışına yazılır; veri seti içini gösteren bir hedef reddedilir.
 
 Bu ilkenin sonucu olarak araç piksel içeriği, görsel kalitesi veya gerçek çözünürlük hakkında bir şey bilemez
 (bkz. [Bilinen sınırlamalar](#bilinen-sınırlamalar)).
@@ -107,15 +109,48 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   | `umap` | UMAP | t-SNE benzeri, daha hızlı 2B harita; isteğe bağlı `umap-learn` paketi gerekir. |
   | `gmm` | Gaussian Mixture | Aynı sınıfın birkaç farklı ölçekte (yakın/uzak) görüldüğünü ortaya çıkarır. |
 
-  Varsayılan seçim: `kmeans`, `isolation_forest`, `lof`, `pca`. Parametreler ve tohum (seed) ayarlardan
-  değiştirilebilir. Bir algoritma hata verirse (ör. paket kurulu değilse) diğerleri çalışmaya devam eder.
+  Varsayılan seçim: `kmeans`, `isolation_forest`, `lof`, `pca`. Parametreler ve tohum (seed) Algoritmalar
+  sayfasından değiştirilebilir. Bir algoritma hata verirse (ör. paket kurulu değilse) diğerleri çalışmaya devam eder.
 - **Öneri motoru:** her öneri bir önem düzeyi, kategori (veri kalitesi, sızıntı, split'ler, denge, boyut,
   konum, arka plan, aykırı değerler), **gerekçe** ve ilgili dosya listesi taşır. Eşikler
   `searchingtih/core/advisor/rules.yaml` dosyasındadır.
 - **Model ve parametre önerisi:** YOLO11 (veya YOLOv8) model boyutu, `imgsz`, batch (GPU belleği
   verilirse kesin değer, verilmezse aralık), epoch aralığı, patience ve varsayılandan farklı Ultralytics
   argümanları; her karar gerekçesiyle gösterilir. Bu öneriler kural tabanlı bir **başlangıç noktasıdır**,
-  en iyi sonucun garantisi değildir.
+  en iyi sonucun garantisi değildir. Basit Analiz sayfasındaki **Eğitim komutunu kopyala** düğmesi bu
+  önerilerle hazır bir `yolo detect train …` komutunu panoya kopyalar (epoch = önerilen aralığın üst ucu;
+  GPU belleği verilmediyse `batch=-1`). Kabuğun yorumlayabileceği karakter (`$ % ! ( ) & ; | < > ' "` vb.)
+  içeren bir veri seti yolu yerine `DATASET_FOLDER/data.yaml` yer tutucusu yazılır; böyle bir değer içeren
+  ayarlar komuta eklenmez.
+- **Hazırlık puanı (0–100):** "Bu veri seti eğitime hazır mı?" sorusuna tek, açıklanabilir bir sayı. Puan
+  100'den başlar; hata/uyarı/bilgi düzeyindeki öneriler, geçersiz kutular, eğitimde atlanacak dosyalar,
+  sınıf dengesizliği, az örnekli sınıflar, sızıntı, split dağılım farkı, eksik `valid` split'i ve az görsel
+  her biri üst sınırlı bir ceza düşer. Düzeyler: Eğitime hazır (≥ 85), Neredeyse hazır (≥ 65), İyileştirme
+  gerekli (≥ 40), Eğitime hazır değil; hata düzeyinde bir öneri varsa puan en fazla "Neredeyse hazır" olur.
+  Tüm ağırlıklar ve eşikler `rules.yaml` dosyasının `readiness:` bölümündedir. Puan ve nedenleri Sonuçlar
+  sayfasında, geçmiş listesinde, CLI çıktısında ve JSON dışa aktarımında görünür (HTML raporda yoktur).
+- **Son analizden bu yana:** aynı veri seti daha önce analiz edildiyse Sonuçlar sayfası görsel, nesne,
+  sınıf ve hatalı satır sayılarındaki değişimi, çözülen/yeni önerileri ve hazırlık puanı farkını gösterir.
+  Sınıflar kimlikle değil adla eşleştirilir (yeniden dışa aktarımda numaralar değişebilir).
+- **Model tahminleriyle etiket hatası avı (görselsiz):** eğittiğiniz modeli Ultralytics ile
+  `save_txt=True save_conf=True` seçenekleriyle çalıştırın; oluşan `labels/` klasöründeki tahminler
+  (`sınıf x_merkez y_merkez genişlik yükseklik güven`) etiketlerle dosya adına göre eşleştirilir ve şu türlerde şüpheli etiketler
+  şüphe puanına göre sıralanır: **eksik etiket** (hiçbir kutuyla eşleşmeyen güvenli tahmin), **yanlış sınıf**,
+  **hatalı kutu konumu** (aynı sınıfla zayıf örtüşme) ve **fazla/şüpheli etiket** (hiçbir tahminin
+  örtüşmediği kutu). Varsayılanlar: en düşük güven 0,5, eşleşme IoU 0,5. Arayüzde Doğrulama sayfasında,
+  komut satırında `predictions` komutuyla çalışır.
+- **Sızıntısız, sınıf dengeli bölme önerisi:** kopya etiket grupları ve aynı adlı dosyalar her zaman aynı
+  split'e düşecek şekilde, sınıf paylarını dengeleyen (gruplara uyarlanmış iteratif katmanlama) yeni bir
+  train/val/test dağılımı önerir; önce/sonra sızıntı grubu sayısı ve en büyük sınıf payı sapması gösterilir.
+  Veri seti **taşınmaz ve değiştirilmez**: `train.txt` / `val.txt` / `test.txt` (mutlak görsel yolları) ve
+  bunlara işaret eden bir `data.yaml`, veri setinin **dışındaki** bir klasöre yazılır. Arayüzde Basit Analiz
+  sayfasında, komut satırında `split` komutuyla çalışır.
+- **JSON / CSV dışa aktarma:** betik, CI veya Excel için. JSON tek bir özet dosyasıdır (sabit anahtar
+  sırası, `NaN` → `null`); CSV klasörü `findings.csv`, `class_distribution.csv`, `split_summary.csv`,
+  `recommendations.csv`, `leakage_groups.csv`, `size_buckets.csv` ve algoritma tablolarını içerir. CSV'ler
+  Excel'in Türkçe karakterleri doğru göstermesi için BOM'lu UTF-8'dir; `= + - @` ile başlayan hücreler
+  formül olarak çalışmasın diye başına `'` eklenir. Arayüzde Raporlar sayfasında, komut satırında
+  `analyze --json DOSYA --csv KLASÖR` ile.
 - **HTML rapor:** tek dosya, çevrimdışı açılır; Türkçe veya İngilizce.
 - **Çoklu set karşılaştırma:** birden çok veri seti genel değerler, sınıf dağılımları ve dağılım farkları
   (Jensen-Shannon) açısından karşılaştırılır. Sınıflar kimlikle değil **adla** eşleştirilir; eş anlamlılar
@@ -162,9 +197,56 @@ python -m pip install -e ".[gui,umap]"
 python -m searchingtih
 ```
 
-Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım metni yazdırılır). Sol menü:
-Veri Setleri, Basit Analiz, Doğrulama, Algoritmalar, Sonuçlar, Karşılaştır, Raporlar. Analiz arka planda çalışır ve
-iptal edilebilir; ayarlar penceresinden JSON ayar dosyası yüklenip kaydedilebilir.
+Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım metni yazdırılır).
+
+- **Sekmeler (üst çubuk):** Veri Setleri, Basit Analiz, Doğrulama, Algoritmalar, Sonuçlar, Karşılaştır, Raporlar.
+- **Başlangıç:** hiç veri seti yokken karşılama ekranı açılır; klasör `+` düğmesiyle, `Ctrl+O` ile ya da
+  pencereye **sürükle-bırak** ile eklenir. Sonuç sayfaları, gösterilecek bir şey yokken ne yapılacağını
+  söyleyen bir boş durum gösterir (klasör ekle / analiz et).
+- **Geçmiş (sol liste):** analiz edilen setler oturumlar arasında hatırlanır. Her satırda özet
+  (görsel ve sınıf sayısı, hazırlık puanı) ve son analiz tarihi yazar. Sağ tık menüsü: **Yeniden analiz et**,
+  **Klasörü aç**, **Yolu kopyala**, **Listeden kaldır** (kayıtlı sonucu da siler).
+- **Arka planda analiz:** analiz ayrı bir iş parçacığında çalışır. Analiz animasyonundaki **Arka planda
+  sürdür** düğmesiyle (ya da Ayarlar'da animasyon kapatılarak) pencere kullanılmaya devam edilir; ilerleme
+  üst çubukta ve geçmiş satırında görünür. Analiz bitince kapatılana kadar duran bir bilgi şeridi
+  ("Sonuçları göster") çıkar; pencere arkadaysa görev çubuğunda uyarı verilir. `Esc` analizi iptal eder.
+- **Tablolar:** bulgu tablolarında sağ tık ile **Satırı kopyala**, **Dosya yolunu kopyala**, **Klasörde göster**.
+  Doğrulama sayfasında dosya adı/açıklamada arama, bulgu kodu, önem düzeyi ve split filtreleri bulunur;
+  filtrelenmiş satırların tamamı CSV olarak ya da dosya listesi (`.txt`, satır başına bir dosya) olarak
+  dışa aktarılabilir.
+- **Sınıf ayrıntısı:** Basit Analiz sayfasında bir sınıf satırına çift tıklamak o sınıfın split'lere göre
+  sayılarını, kutu boyutlarını, boyut gruplarını, kenar/konum istatistiklerini, nesne merkezi ısı haritasını
+  ve doğrulama bulgularını tek pencerede gösterir.
+- **Ayarlar:** analiz ayarlarının tamamı (kontroller, eşikler, algoritmalar, JSON ayar dosyası yükleme/kaydetme)
+  **Algoritmalar** sayfasında tek yerdedir. Ayarlar penceresi (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
+  tema (koyu / açık / sistem), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
+  arka planda çalışır) ve animasyonları azalt.
+
+Klavye kısayolları:
+
+| Kısayol | İşlev |
+|---|---|
+| `Ctrl+O` | Veri seti klasörü ekle |
+| `F5` | Seçili seti analiz et |
+| `Ctrl+E` | HTML rapor oluştur (Karşılaştır sekmesinde karşılaştırma raporu) |
+| `Ctrl+,` | Ayarlar |
+| `Ctrl+1` … `Ctrl+7` | Sekmeler (soldan sağa) |
+| `Esc` | Çalışan analizi iptal et |
+
+#### Sonuç önbelleği
+
+Arayüz her analizin sonucunu kullanıcı veri klasöründe saklar (Qt `AppLocalDataLocation` altında `cache/`;
+Windows'ta `%LOCALAPPDATA%\Searchingtih\cache`, Linux'ta genellikle `~/.local/share/Searchingtih/cache`).
+
+- Bir set yeniden açıldığında dosyaları değişmediyse sonuç **yeniden analiz yapılmadan** önbellekten gösterilir.
+  "Değişmedi" kararı araç sürümü, ayarlar ve veri seti kökündeki dosya listesinden alınan bir özete dayanır:
+  görsel olmayan dosyaların boyutu ve değişiklik zamanı, görsellerin **yalnızca adı** (görseller açılmaz,
+  boyutları bile okunmaz).
+- Dosyalar değiştiyse set geçmişte "Dosyalar değişti" olarak işaretlenir ve sonuç sayfaları güncel olmadığını
+  söyler; tıklamak yeniden analiz eder. Eski sonuç "Son analizden bu yana" karşılaştırması için kullanılır.
+- Biçim JSON + sıkıştırılmış `.npz` dizileridir (`allow_pickle=False`); **pickle kullanılmaz**. Bozuk kayıtlar
+  sessizce silinip yeniden analiz edilir. En son kullanılan 30 set tutulur. Veri setine hiçbir şey yazılmaz.
+- Önbellek yalnızca masaüstü arayüzündedir; komut satırı her seferinde analiz eder.
 
 ### Komut satırı (CLI)
 
@@ -175,7 +257,11 @@ python -m searchingtih --version
 python -m searchingtih algorithms [--lang tr|en]       # algoritmaları ve açıklamalarını listeler
 python -m searchingtih analyze <veri_seti> [seçenekler]
 python -m searchingtih compare <set1> <set2> [...] [seçenekler]
+python -m searchingtih predictions <veri_seti> <tahmin_klasörü> [seçenekler]
+python -m searchingtih split <veri_seti> [seçenekler]
 ```
+
+`analyze` raporu yazdıktan sonra hazırlık puanını ve puanı düşüren nedenleri de yazdırır.
 
 `analyze` seçenekleri:
 
@@ -192,6 +278,8 @@ python -m searchingtih compare <set1> <set2> [...] [seçenekler]
 | `--balance {median,half_max,ratio}` | Sınıf dengeleme hedefi |
 | `--no-image-check` | Görsel dosya adlarını karşılaştırmaz |
 | `--no-leakage` | Sızıntı analizini atlar |
+| `--json DOSYA` | Ayrıca makine tarafından okunabilir JSON özeti yazar |
+| `--csv KLASÖR` | Ayrıca sonuç tablolarını bu klasöre CSV olarak yazar |
 | `--quiet` | İlerleme çıktısı yazmaz |
 
 `compare` seçenekleri:
@@ -208,17 +296,41 @@ python -m searchingtih compare <set1> <set2> [...] [seçenekler]
 `compare` algoritmaları çalıştırmaz ve varsayılan ayarları kullanır (`--config` almaz); `--image-size`
 verilmezse piksel değerleri 640×640 varsayımına dayanır.
 
+`predictions` seçenekleri (tahmin klasörü: Ultralytics `save_txt=True save_conf=True` çıktısındaki `labels/`):
+
+| Seçenek | Açıklama |
+|---|---|
+| `--min-confidence X` | Bu güvenin altındaki tahminleri yok sayar (varsayılan 0.5) |
+| `--match-iou X` | Aynı kutu sayılan IoU (varsayılan 0.5) |
+| `--csv DOSYA` | Tüm bulguları CSV olarak yazar |
+| `--limit N` | Ekrana yazılan bulgu sayısı (varsayılan 20) |
+| `--lang {tr,en}` | Çıktı dili |
+
+`split` seçenekleri:
+
+| Seçenek | Açıklama |
+|---|---|
+| `--out KLASÖR` | `train.txt` / `val.txt` / `test.txt` ve `data.yaml` dosyalarını bu klasöre yazar (veri setinin dışında olmalı); verilmezse yalnızca özet yazdırılır |
+| `--train`, `--val`, `--test` | Split payları (varsayılan 0.8 / 0.1 / 0.1; toplam 1 olmalı, `--test 0` test'siz) |
+| `--seed N` | Eşit boyutlu grupların sırası için tohum (varsayılan 0) |
+| `--overwrite` | `--out` içindeki mevcut liste dosyalarının üzerine yazar |
+| `--lang {tr,en}` | Çıktı dili |
+
 Örnekler:
 
 ```bash
 python -m searchingtih analyze D:/data/cars --out cars_report.html
 python -m searchingtih analyze D:/data/cars --lang en --image-size 1920x1080 --gpu-vram 8 \
     --algorithms kmeans,isolation_forest,lof,pca --balance median
+python -m searchingtih analyze D:/data/cars --json cars.json --csv cars_tables
+python -m searchingtih predictions D:/data/cars runs/detect/predict/labels --csv suspects.csv
+python -m searchingtih split D:/data/cars --out D:/splits/cars --train 0.8 --val 0.1 --test 0.1
 python -m searchingtih compare D:/data/setA D:/data/setB --alias pedestrian=person
 ```
 
 Çıkış kodları: `0` başarılı, `1` kullanıcı hatası (ör. bilinmeyen algoritma, yazılamayan çıktı),
-`2` hatalı kullanım. Rapor, veri seti klasörünün içine veya ayar dosyasının üzerine yazılamaz.
+`2` hatalı kullanım. Rapor ve dışa aktarılan dosyalar veri seti (ve `predictions` için tahmin) klasörünün içine
+veya ayar dosyasının üzerine yazılamaz.
 
 ## Ayar dosyası
 
@@ -231,7 +343,7 @@ python -m searchingtih analyze <başka_set> --config ayarlar.json        # tekra
 ```
 
 Komut satırında açıkça verilen seçenekler dosyadaki değerleri geçersiz kılar. Bilinmeyen alanlar ve
-geçersiz değerler reddedilir. Aynı dosya GUI'deki ayarlar penceresinden de yüklenip kaydedilebilir.
+geçersiz değerler reddedilir. Aynı dosya arayüzde Algoritmalar sayfasından da yüklenip kaydedilebilir.
 
 ## Testler
 
@@ -290,9 +402,11 @@ searchingtih/
 │   ├── discovery.py, class_names.py, parser.py, loader.py   # klasör bulma, sınıf adları, etiket okuma
 │   ├── validation.py, distribution.py, geometry.py, leakage.py
 │   ├── algorithms/  # seçilebilir ML algoritmaları + registry
-│   ├── advisor/     # öneri kuralları, model önerisi, rules.yaml
+│   ├── advisor/     # öneri kuralları, model önerisi, hazırlık puanı (readiness), önceki analizle fark (diff), rules.yaml
+│   ├── predictions.py, split_suggest.py   # tahminlerle etiket hatası avı, sızıntısız bölme önerisi
+│   ├── cache.py     # sonuç önbelleği (JSON + npz, pickle yok)
 │   ├── compare.py, pipeline.py, config.py, options.py
-├── report/        # HTML rapor (Jinja2 şablonları, matplotlib grafikleri)
+├── report/        # HTML rapor (Jinja2 şablonları, matplotlib grafikleri), JSON/CSV dışa aktarma, eğitim komutu
 ├── gui/           # PySide6 masaüstü arayüzü
 ├── i18n/          # tr.json / en.json çevirileri
 └── cli.py         # komut satırı
@@ -329,10 +443,16 @@ bunları `i18n` ile çevirir.
 - **Görseller açılmaz:** piksel içeriği, bulanıklık, pozlama, gerçek kopya görseller veya görsel
   çözünürlüğü tespit edilemez. Sızıntı/kopya tespiti yalnızca etiket içeriğine dayanır; etiketsiz (arka plan)
   görseller bu karşılaştırmaya girmez.
-- **Çözünürlük:** gerçek çözünürlük verilmezse (`--image-size` veya ayarlar) piksel cinsinden değerler için
+- **Çözünürlük:** gerçek çözünürlük verilmezse (`--image-size` veya Algoritmalar sayfası) piksel cinsinden değerler için
   **640×640 varsayılır**; raporda bu varsayım belirtilir.
-- **Öneriler kural tabanlıdır:** model/parametre önerileri bir başlangıç noktasıdır; eğitim sonuçlarına
-  göre doğrulanmalıdır.
+- **Öneriler kural tabanlıdır:** model/parametre önerileri ve hazırlık puanı bir başlangıç noktasıdır;
+  eğitim sonuçlarına göre doğrulanmalıdır.
+- **Tahmin kontrolü şüphe listesidir, kesin hüküm değildir:** sonuçlar modelin kalitesine bağlıdır. Ultralytics
+  hiç tespit olmayan görsel için dosya yazmadığından, tahmin dosyası olmayan etiket dosyaları ayrıca sayılır ve
+  "fazla etiket" olarak raporlanmaz; tahmin dosyaları yalnızca YOLO metin biçiminde kabul edilir.
+- **Bölme önerisi görsel yollarını klasör listesinden bulur:** görseli bulunamayan etiket dosyaları liste
+  dosyalarına yazılmaz ve uyarı verilir; görsel klasörü yoksa liste yazılamaz. Kopya tespiti etiket içeriğine
+  dayandığından, etiketleri farklı olan aynı görüntüler aynı gruba alınamaz.
 - **Yalnızca nesne tespiti (kutu) etiketleri:** anlamsal segmentasyon maskeleri (`.png`) görsel dosyası olduğu için
   okunmaz; sınıflandırma (klasör yapısı) ve OCR (PaddleOCR) veri setleri kutu içermediğinden bu analizlerin kapsamı
   dışındadır.
@@ -340,8 +460,8 @@ bunları `i18n` ile çevirir.
 - **Windows Defender:** bir klasör ilk kez okunurken gerçek zamanlı tarama çok sayıda küçük etiket dosyası
   nedeniyle analizi belirgin biçimde yavaşlatabilir; sonraki çalıştırmalar daha hızlıdır.
 - `umap` algoritması `umap-learn` kurulu değilse çalışmaz (raporda belirtilir).
-- `rules.yaml` eşikleri yalnızca paket içindeki dosya düzenlenerek değiştirilebilir; CLI/ayar dosyası
-  üzerinden başka bir kural dosyası verilemez.
+- `rules.yaml` eşikleri (hazırlık puanı ağırlıkları dahil) yalnızca paket içindeki dosya düzenlenerek
+  değiştirilebilir; CLI/ayar dosyası üzerinden başka bir kural dosyası verilemez.
 - **Log dosyası:** masaüstü uygulaması uyarı ve hataları `~/.searchingtih/searchingtih.log` dosyasına yazar.
 
 ## Lisans

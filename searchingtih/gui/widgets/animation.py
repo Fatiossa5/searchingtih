@@ -1,4 +1,8 @@
-"""Light UI animations: page and tab fade/slide-in, counting numbers."""
+"""Light UI animations: page and tab fade/slide-in, counting numbers.
+
+``set_reduced_motion(True)`` (the "Reduce animations" setting) turns every animation here and in the
+widgets that ask :func:`reduced_motion` into an immediate change.
+"""
 
 from __future__ import annotations
 
@@ -15,10 +19,25 @@ SLIDE_PX = 14
 #: Duration of a counting number (ms).
 COUNT_MS = 700
 
+_reduced = False
+
+
+def set_reduced_motion(enabled: bool) -> None:
+    """Switch all interface animations off (``True``) or on."""
+    global _reduced
+    _reduced = bool(enabled)
+
+
+def reduced_motion() -> bool:
+    """True when animations are switched off."""
+    return _reduced
+
 
 def fade_in(widget: QWidget, slide: bool = False) -> None:
     """Fade a newly shown widget in (optionally sliding up); the opacity effect is removed afterwards
     so charts render normally."""
+    if _reduced:
+        return
     effect = QGraphicsOpacityEffect(widget)
     effect.setOpacity(0.0)
     widget.setGraphicsEffect(effect)
@@ -59,6 +78,12 @@ def animate_tabs(tabs: QTabWidget) -> None:
 
 def count_up(owner: QWidget, value: int, show: Callable[[int], None]) -> None:
     """Show ``value`` counting up from 0 (``show`` receives each intermediate integer)."""
+    if _reduced:
+        animation = getattr(owner, "_count_animation", None)
+        if animation is not None:
+            animation.stop()
+        show(int(value))
+        return
     animation = getattr(owner, "_count_animation", None)
     if animation is None:                     # one animation per owner, reused on every refresh
         animation = QVariantAnimation(owner)

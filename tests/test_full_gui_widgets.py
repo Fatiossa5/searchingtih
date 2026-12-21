@@ -27,7 +27,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QWidget  # noqa:
 
 from searchingtih.core.config import AnalysisConfig, load_config  # noqa: E402
 from searchingtih.core.errors import SearchingtihError  # noqa: E402
-from searchingtih.gui import settings_dialog as settings_module  # noqa: E402
+from searchingtih.gui.pages import dashboard as dashboard_module  # noqa: E402
+from searchingtih.gui.pages.dashboard import DashboardPage  # noqa: E402
 from searchingtih.gui.persistence import restore_state, save_state  # noqa: E402
 from searchingtih.gui.settings_dialog import Segmented, SettingsDialog  # noqa: E402
 from searchingtih.gui.state import AppState  # noqa: E402
@@ -282,19 +283,18 @@ def test_segmented_value_follows_clicks_and_falls_back(app, widgets) -> None:
 
 
 # ---------------------------------------------------------------------------------------------- settings dialog
-def _dialog(widgets, config: AnalysisConfig | None = None, errors: list | None = None, **kwargs) -> SettingsDialog:
-    sink = errors if errors is not None else []
-    dialog = SettingsDialog(config or AnalysisConfig(), "tr", T, sink.append, **kwargs)
+def _dialog(widgets, **kwargs) -> SettingsDialog:
+    dialog = SettingsDialog("tr", T, **kwargs)
     widgets.append(dialog)
     return dialog
 
 
 def test_settings_accept_without_changes_keeps_defaults(app, widgets) -> None:
-    """Opening the dialog and pressing Save changes nothing for the default configuration."""
+    """Opening the dialog and pressing Save changes no preference."""
     dialog = _dialog(widgets, theme="light")
     dialog._accept()
-    assert dialog.result_config == AnalysisConfig()
     assert (dialog.result_theme, dialog.result_language) == ("light", "tr")
+    assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -304,17 +304,55 @@ def test_settings_theme_buttons_reflect_current_theme(app, widgets, theme: str) 
     assert dialog.theme.value() == theme and dialog.language.value() == "tr"
 
 
-def test_settings_every_field_reaches_the_config(app, widgets) -> None:
-    """Switches and number fields map to the matching configuration values."""
-    dialog = _dialog(widgets)
-    defaults = AnalysisConfig()
-    dialog.check_images.click()
-    dialog.run_leakage.click()
-    dialog.iou.setValue(0.75)
-    dialog.ratio.setValue(3.5)
-    dialog.seed.setValue(1234)
+def test_settings_behaviour_switches_reach_the_result(app, widgets) -> None:
+    """The animation and analysis-circle switches start on the current values and are returned on Save."""
+    dialog = _dialog(widgets, reduce_motion=True, show_overlay=False)
+    assert dialog.reduce_motion.isChecked() and not dialog.show_overlay.isChecked()
+    dialog.reduce_motion.click()
+    dialog.show_overlay.click()
     dialog._accept()
-    config = dialog.result_config
+    assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)
+
+
+def test_settings_dialog_has_translated_groups_in_both_languages(app, widgets) -> None:
+    """Group titles come from the translations (no raw keys shown) in Turkish and English."""
+    for language in ("tr", "en"):
+        t = Translator(language).t
+        dialog = SettingsDialog(language, t)
+        widgets.append(dialog)
+        texts = {label.text() for label in dialog.findChildren(QLabel)}
+        for key in ("gui.settings.group.appearance", "gui.settings.group.behaviour", "gui.settings.theme",
+                    "gui.settings.language", "gui.settings.reduce_motion", "gui.settings.show_overlay",
+                    "gui.settings.analysis_moved"):
+            assert t(key) in texts and t(key) != key
+
+
+# ---------------------------------------------------------------------------------------------- analysis settings
+def _panel(widgets, config: AnalysisConfig | None = None, roots=()) -> tuple[DashboardPage, AppState, list]:
+    """The Algorithms page, whose analysis-settings panel replaced the dialog's analysis fields."""
+    state = AppState()
+    if config is not None:
+        state.set_config(config)
+    for root in roots:
+        state.add_dataset(root)
+    page = DashboardPage(state, T)
+    errors: list = []
+    page.error.connect(errors.append)
+    widgets.append(page)
+    return page, state, errors
+
+
+def test_analysis_settings_every_field_reaches_the_config(app, widgets) -> None:
+    """Switches and number fields map to the matching configuration values right away."""
+    page, state, errors = _panel(widgets)
+    defaults = AnalysisConfig()
+    page.check_images.click()
+    page.run_leakage.click()
+    page.iou.setValue(0.75)
+    page.ratio.setValue(3.5)
+    page.seed.setValue(1234)
+    config = state.config
+    assert not errors
     assert config.load.check_image_names is (not defaults.load.check_image_names)
     assert config.run_leakage is (not defaults.run_leakage)
     assert config.validation.near_duplicate_iou == 0.75
@@ -323,86 +361,73 @@ def test_settings_every_field_reaches_the_config(app, widgets) -> None:
     assert config.geometry == defaults.geometry and config.advisor == defaults.advisor   # untouched sections
 
 
-def test_settings_accept_without_changes_keeps_loaded_precision(app, widgets) -> None:
-    """A configuration loaded from a file keeps its exact thresholds when Save is pressed untouched."""
+def test_analysis_settings_untouched_keep_loaded_precision(app, widgets) -> None:
+    """A configuration loaded from a file keeps its exact thresholds while the fields are not edited."""
     config = AnalysisConfig().replace(
         distribution=dataclasses.replace(AnalysisConfig().distribution, consistency_ratio=2.345))
-    dialog = _dialog(widgets, config)
-    dialog._accept()
-    assert dialog.result_config == config
+    page, state, _ = _panel(widgets, config)
+    assert page.ratio.value() == 2.345 and state.config == config
 
 
-def test_settings_save_and_load_file_round_trip(app, widgets, monkeypatch, tmp_path: Path) -> None:
-    """'Save settings' writes the edited values; 'Load settings' shows them again."""
+def test_analysis_settings_save_and_load_file_round_trip(app, widgets, monkeypatch, tmp_path: Path) -> None:
+    """'Save settings' writes the edited values; 'Load settings' replaces the configuration with them."""
     target = tmp_path / "s.json"
-    monkeypatch.setattr(settings_module.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
-    monkeypatch.setattr(settings_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(target), ""))
-    errors: list = []
-    dialog = _dialog(widgets, errors=errors)
-    dialog.seed.setValue(77)
-    dialog.run_leakage.setChecked(False)
-    dialog._save()
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(target), ""))
+    page, _, errors = _panel(widgets)
+    page.seed.setValue(77)
+    page.run_leakage.setChecked(False)
+    page._save_file()
     assert not errors and load_config(target).algorithms.seed == 77
-    other = _dialog(widgets, errors=errors)
-    other._load()
-    assert other.seed.value() == 77 and not other.run_leakage.isChecked() and not errors
+    other, state, other_errors = _panel(widgets)
+    loaded: list = []
+    other.config_loaded.connect(lambda: loaded.append(True))
+    other._load_file()
+    assert loaded and state.config.algorithms.seed == 77 and not state.config.run_leakage and not other_errors
 
 
-def test_settings_load_invalid_file_reports_error(app, widgets, monkeypatch, tmp_path: Path) -> None:
-    """A broken settings file is reported through on_error and the fields stay as they were."""
+def test_analysis_settings_load_invalid_file_reports_error(app, widgets, monkeypatch, tmp_path: Path) -> None:
+    """A broken settings file is reported and the configuration stays as it was."""
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(settings_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(bad), ""))
-    errors: list = []
-    dialog = _dialog(widgets, errors=errors)
-    before = dialog.seed.value()
-    dialog._load()
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(bad), ""))
+    page, state, errors = _panel(widgets)
+    before = state.config
+    page._load_file()
     assert len(errors) == 1 and isinstance(errors[0], SearchingtihError)
-    assert errors[0].message_key == "error.config_unreadable" and dialog.seed.value() == before
+    assert errors[0].message_key == "error.config_unreadable" and state.config == before
 
 
-def test_settings_load_file_with_invalid_values_reports_error(app, widgets, monkeypatch, tmp_path: Path) -> None:
+def test_analysis_settings_load_file_with_invalid_values_reports_error(app, widgets, monkeypatch,
+                                                                       tmp_path: Path) -> None:
     """Valid JSON with an out-of-range value is rejected with an invalid_option error."""
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"validation": {"near_duplicate_iou": 5}}), encoding="utf-8")
-    monkeypatch.setattr(settings_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(bad), ""))
-    errors: list = []
-    _dialog(widgets, errors=errors)._load()
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getOpenFileName", lambda *a, **k: (str(bad), ""))
+    page, _, errors = _panel(widgets)
+    page._load_file()
     assert [e.message_key for e in errors] == ["error.invalid_option"]
 
 
-def test_settings_file_is_never_written_into_a_dataset(app, widgets, monkeypatch, tmp_path: Path) -> None:
+def test_analysis_settings_file_is_never_written_into_a_dataset(app, widgets, monkeypatch, tmp_path: Path) -> None:
     """Saving the settings file inside a loaded dataset folder is refused."""
     dataset = tmp_path / "ds"
     dataset.mkdir()
     target = dataset / "s.json"
-    monkeypatch.setattr(settings_module.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
-    errors: list = []
-    _dialog(widgets, errors=errors, dataset_roots=[dataset])._save()
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    page, _, errors = _panel(widgets, roots=[dataset])
+    page._save_file()
     assert len(errors) == 1 and not target.exists()
 
 
-def test_settings_cancelled_file_dialogs_do_nothing(app, widgets, monkeypatch) -> None:
+def test_analysis_settings_cancelled_file_dialogs_do_nothing(app, widgets, monkeypatch) -> None:
     """Cancelling the file pickers changes nothing and reports nothing."""
-    monkeypatch.setattr(settings_module.QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
-    monkeypatch.setattr(settings_module.QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
-    errors: list = []
-    dialog = _dialog(widgets, errors=errors)
-    dialog._save()
-    dialog._load()
-    assert not errors and dialog.result_config == AnalysisConfig()
-
-
-def test_settings_dialog_has_translated_groups_in_both_languages(app, widgets) -> None:
-    """Group titles come from the translations (no raw keys shown) in Turkish and English."""
-    for language in ("tr", "en"):
-        t = Translator(language).t
-        dialog = SettingsDialog(AnalysisConfig(), language, t, lambda exc: None)
-        widgets.append(dialog)
-        texts = {label.text() for label in dialog.findChildren(QLabel)}
-        for key in ("gui.settings.group.appearance", "gui.settings.group.analysis", "gui.settings.group.thresholds",
-                    "gui.settings.theme", "gui.settings.language"):
-            assert t(key) in texts and t(key) != key
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
+    monkeypatch.setattr(dashboard_module.QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
+    page, state, errors = _panel(widgets)
+    page._save_file()
+    page._load_file()
+    assert not errors and state.config == AnalysisConfig()
 
 
 # ---------------------------------------------------------------------------------------------- theme

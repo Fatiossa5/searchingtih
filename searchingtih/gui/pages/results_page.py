@@ -1,7 +1,9 @@
 """'Results' page: everything an analysis produced, shown after 'Start analysis'.
 
-Top: summary cards. Then the class distribution and the algorithm findings/duration charts,
-the algorithm results table, and tabs with recommendations, model advice and the detail charts.
+Top: summary cards (with the readiness score). Then the class distribution and the algorithm
+findings/duration charts, the algorithm results table, and tabs with recommendations (readiness, what
+changed since the last analysis, findings with their files), model advice (with a copyable training
+command) and the detail charts.
 """
 
 from __future__ import annotations
@@ -9,24 +11,48 @@ from __future__ import annotations
 import html
 from collections.abc import Callable
 
-from PySide6.QtWidgets import QHBoxLayout, QTabWidget, QTextBrowser, QVBoxLayout, QWidget
+import pandas as pd
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget
 
-from searchingtih.gui.pages.other_pages import MAX_TABLE_ROWS, SEVERITY_ICON, _split_name
+from searchingtih.core.advisor.diff import AnalysisDiff, diff_results
+from searchingtih.core.advisor.readiness import Readiness, compute_readiness
+from searchingtih.gui.pages.other_pages import (MAX_TABLE_ROWS, SEVERITY_ICON, _split_name, dataset_roots,
+                                                save_rows)
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import UiPalette, chart_theme, resolve
 from searchingtih.gui.widgets.animation import animate_tabs
-from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, StatCard, panel
+from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, EmptyState, StatCard, panel, plain_tip, truncated_text
+from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
 from searchingtih.report import charts
+from searchingtih.report.commands import format_penalty, training_command
 
 Translate = Callable[..., str]
+
+
+#: Files listed under a recommendation before "… and N more" (all of them can be exported).
+SHOWN_FILES = 10
 
 
 def _number(value: int) -> str:
     return f"{value:,}".replace(",", " ")
 
 
+def level_color(palette: UiPalette, level: str) -> str:
+    """Color of a readiness level."""
+    return {"ready": palette.accent, "almost": palette.info, "needs_work": palette.warning}.get(level, palette.error)
+
+
+def _signed(value: float) -> str:
+    return f"+{value:g}" if value > 0 else f"{value:g}"
+
+
 class ResultsPage(QWidget):
     """Summary, class distribution, algorithm results, recommendations, model advice and detail charts."""
+
+    load_requested = Signal()
+    start_requested = Signal()
+    copied = Signal(str)                    # i18n key of a "copied …" status message
 
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
@@ -36,6 +62,10 @@ class ResultsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
+        self.empty = EmptyState(t)
+        self.empty.load_requested.connect(self.load_requested)
+        self.empty.start_requested.connect(self.start_requested)
+        layout.addWidget(self.empty)
         layout.addWidget(self._summary_panel())
         row = QHBoxLayout()
         row.setSpacing(14)
@@ -45,6 +75,8 @@ class ResultsPage(QWidget):
         frame, inner, _ = panel(t("gui.dashboard.results"))
         self.results_table = DataTable()
         self.results_table.setMinimumHeight(170)
+        self.results_table.set_context(t)
+        self.results_table.setAccessibleName(t("gui.dashboard.results"))
         inner.addWidget(self.results_table)
         layout.addWidget(frame)
         layout.addWidget(self._detail_tabs(), 1)
@@ -55,9 +87,10 @@ class ResultsPage(QWidget):
     def _summary_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.summary"))
         cards = QHBoxLayout()
-        self.card_images, self.card_objects, self.card_classes, self.card_bad, self.card_recs = (
-            StatCard() for _ in range(5))
-        for card in (self.card_images, self.card_objects, self.card_classes, self.card_bad, self.card_recs):
+        self.card_ready, self.card_images, self.card_objects, self.card_classes, self.card_bad, self.card_recs = (
+            StatCard() for _ in range(6))
+        for card in (self.card_ready, self.card_images, self.card_objects, self.card_classes, self.card_bad,
+                     self.card_recs):
             cards.addWidget(card)
         layout.addLayout(cards)
         return frame
@@ -85,35 +118,73 @@ class ResultsPage(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setMinimumHeight(440)
         self.recommendations = QTextBrowser()
+        self.recommendations.setOpenLinks(False)          # file links reveal / export, never navigate
+        self.recommendations.anchorClicked.connect(self._on_link)
+        rec_title = self.t("report.section.recommendations")
+        self.recommendations.setAccessibleName(rec_title)
         self.model = QTextBrowser()
+        self.model.setAccessibleName(self.t("report.section.model"))
+        model_tab = QWidget()
+        model_layout = QVBoxLayout(model_tab)
+        model_layout.setContentsMargins(0, 0, 0, 0)
+        model_layout.addWidget(self.model, 1)
+        command_row = QHBoxLayout()
+        self.command_button = QPushButton(self.t("gui.model.copy_command"))
+        self.command_button.setToolTip(self.t("gui.model.copy_command_tip"))
+        self.command_button.clicked.connect(self._copy_command)
+        self.command_text = QLabel()
+        self.command_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+        self.command_text.setObjectName("muted")
+        self.command_text.setWordWrap(True)
+        command_row.addWidget(self.command_button)
+        command_row.addWidget(self.command_text, 1)
+        model_layout.addLayout(command_row)
         self.heatmap, self.sizes, self.per_image = ChartView(), ChartView(), ChartView()
         charts_tab = QWidget()
         grid = QHBoxLayout(charts_tab)
         grid.addWidget(self.heatmap, 1)
         grid.addWidget(self.sizes, 2)
         self.leakage = DataTable()
-        self.tabs.addTab(self.recommendations, self.t("report.section.recommendations"))
-        self.tabs.addTab(self.model, self.t("report.section.model"))
+        self.leakage.set_context(self.t, self._root, file_column=3)
+        leakage_tab = QWidget()
+        leakage_layout = QVBoxLayout(leakage_tab)
+        leakage_layout.setContentsMargins(0, 0, 0, 0)
+        leakage_layout.addWidget(self.leakage, 1)
+        self.leakage_note = QLabel()
+        self.leakage_note.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+        self.leakage_note.setObjectName("muted")
+        leakage_layout.addWidget(self.leakage_note)
+        self.tabs.addTab(self.recommendations, rec_title)
+        self.tabs.addTab(model_tab, self.t("report.section.model"))
         self.tabs.addTab(charts_tab, self.t("report.section.geometry"))
         self.tabs.addTab(self.per_image, self.t("report.per_image"))
-        self.tabs.addTab(self.leakage, self.t("report.section.leakage"))
+        self.tabs.addTab(leakage_tab, self.t("report.section.leakage"))
         animate_tabs(self.tabs)
         return self.tabs
 
     # ------------------------------------------------------------------ view
+    def _root(self):
+        entry = self.state.current_entry()
+        return entry.path if entry else None
+
     def refresh(self) -> None:
         entry = self.state.current_entry()
         result = entry.result if entry else None
+        self.empty.update_for(entry)
         if result is None:
             self._show_empty()
             return
+        self._readiness = compute_readiness(result)
+        self._diff = diff_results(entry.previous, result) if entry.previous is not None else None
         self._show_summary(result)
         self._show_algorithms(result)
         self._show_details(result)
 
     def _show_empty(self) -> None:
         t = self.t
-        for card, key in ((self.card_images, "gui.card.images"), (self.card_objects, "gui.card.objects"),
+        self._readiness, self._diff = None, None
+        for card, key in ((self.card_ready, "gui.card.readiness"), (self.card_images, "gui.card.images"),
+                          (self.card_objects, "gui.card.objects"),
                           (self.card_classes, "gui.card.classes"), (self.card_bad, "gui.card.bad_lines"),
                           (self.card_recs, "gui.card.recommendations")):
             card.set(t(key), "–")
@@ -125,9 +196,19 @@ class ResultsPage(QWidget):
         self.duration_chart.set_placeholder("")
         self.results_table.fill([], [])
         self.leakage.fill([], [])
+        self.leakage_note.setText("")
+        self.command_text.setText("")
+        self.command_button.setEnabled(False)
+        self.card_ready.setToolTip("")
 
     def _show_summary(self, result) -> None:
         t = self.t
+        readiness = self._readiness
+        self.card_ready.set_count(t("gui.card.readiness"), int(round(readiness.score)),
+                                  lambda v: t("gui.card.readiness_value", score=v))
+        self.card_ready.value.setStyleSheet(f"color:{level_color(self.palette, readiness.level)}")
+        self.card_ready.setToolTip(plain_tip("\n".join([t(readiness.level_key)] + [
+            f"−{format_penalty(f.penalty)}: {t(f.key, **f.params)}" for f in readiness.factors])))
         boxes = int(result.distribution.split_summary["boxes"].sum())
         self.card_images.set_count(t("gui.card.images"), result.dataset.num_label_files, _number)
         self.card_objects.set_count(t("gui.card.objects"), boxes, _number)
@@ -163,6 +244,9 @@ class ResultsPage(QWidget):
         t = self.t
         self.recommendations.setHtml(self._recommendations_html(result))
         self.model.setHtml(model_advice_html(self.t, result, self.palette))
+        command = training_command(result)
+        self.command_text.setText(command)
+        self.command_button.setEnabled(bool(command))
         self.heatmap.set_figure(charts.center_heatmap(result.geometry.heatmap, t, self.charts))
         if len(result.geometry.train_size_buckets):
             self.sizes.set_figure(charts.size_buckets(result.geometry.train_size_buckets,
@@ -177,17 +261,53 @@ class ResultsPage(QWidget):
                                t("report.col.file"), t("report.col.objects")],
                               [[t(f"report.level.{r.level}"), int(r.group_id), _split_name(t, r.split),
                                 r.file, int(r.n_boxes)] for r in groups.head(MAX_TABLE_ROWS).itertuples()])
+            self.leakage_note.setText(truncated_text(t, min(len(groups), MAX_TABLE_ROWS), len(groups)))
         else:
             self.leakage.fill([t("report.col.message")], [[t("report.none")]])
+            self.leakage_note.setText("")
+
+    def _readiness_html(self) -> str:
+        readiness: Readiness = self._readiness
+        color = level_color(self.palette, readiness.level)
+        factors = "".join(f"<li>{html.escape(self.t(f.key, **f.params))} "
+                          f"<span style='color:{self.palette.muted}'>(−{format_penalty(f.penalty)})</span></li>"
+                          for f in readiness.factors)
+        return (f"<div style='margin:4px 0 12px 0'><span style='font-size:20px;font-weight:700;color:{color}'>"
+                f"{html.escape(self.t('gui.card.readiness_value', score=int(round(readiness.score))))}</span> "
+                f"<b style='color:{color}'>{html.escape(self.t(readiness.level_key))}</b><br>"
+                f"<span style='color:{self.palette.muted}'>{html.escape(self.t('gui.readiness.explain'))}</span>"
+                + (f"<ul>{factors}</ul>" if factors else "") + "</div>")
+
+    def _diff_html(self) -> str:
+        diff: AnalysisDiff | None = self._diff
+        if diff is None:
+            return ""
+        t, muted = self.t, self.palette.muted
+        lines = [t("gui.diff.counts", images=_signed(diff.label_files.delta), objects=_signed(diff.boxes.delta),
+                   classes=_signed(diff.classes.delta), bad=_signed(diff.bad_lines.delta)),
+                 t("gui.diff.recommendations", resolved=len(diff.resolved), added=len(diff.added)),
+                 t("gui.diff.score", old=int(round(diff.score.old)), new=int(round(diff.score.new)),
+                   delta=_signed(round(diff.score.delta)))]
+        resolved = "".join(f"<li>✔ {html.escape(t(r.message_key, **r.params))}</li>" for r in diff.resolved)
+        added = "".join(f"<li>✚ {html.escape(t(r.message_key, **r.params))}</li>" for r in diff.added)
+        return (f"<div style='margin:4px 0 12px 0;padding:8px 12px;border-left:4px solid {self.palette.info}'>"
+                f"<b>{html.escape(t('gui.diff.title'))}</b><br>"
+                + "<br>".join(f"<span style='color:{muted}'>{html.escape(line)}</span>" for line in lines)
+                + (f"<ul>{resolved}{added}</ul>" if resolved or added else "") + "</div>")
 
     def _recommendations_html(self, result) -> str:
-        colors = {"error": "#ec6263", "warning": "#e0a326", "info": "#3b8eea"}
-        muted = self.palette.muted
-        parts = []
-        for rec in result.recommendations:
+        palette = self.palette
+        colors = {"error": palette.error, "warning": palette.warning, "info": palette.info}
+        muted = palette.muted
+        parts = [self._readiness_html(), self._diff_html()]
+        for index, rec in enumerate(result.recommendations):
             sev = rec.severity.value
-            files = "".join(f"<li><code>{html.escape(f)}</code></li>" for f in rec.files[:10])
-            more = rec.n_files - min(len(rec.files), 10)
+            files = "".join(f"<li><a href='reveal:{index}:{n}' style='color:{palette.accent}'>"
+                            f"<code>{html.escape(f)}</code></a></li>" for n, f in enumerate(rec.files[:SHOWN_FILES]))
+            more = rec.n_files - min(len(rec.files), SHOWN_FILES)
+            actions = (f"<a href='copy:{index}' style='color:{palette.accent}'>{html.escape(self.t('gui.rec.copy_files'))}</a>"
+                       f" · <a href='export:{index}' style='color:{palette.accent}'>{html.escape(self.t('gui.rec.export_files'))}</a>"
+                       if rec.files else "")
             parts.append(
                 f"<div style='margin:10px 0;padding:8px 12px;border-left:4px solid {colors[sev]}'>"
                 f"<b style='color:{colors[sev]}'>{SEVERITY_ICON[sev]} {html.escape(self.t(f'severity.{sev}'))}</b> "
@@ -195,9 +315,40 @@ class ResultsPage(QWidget):
                 f"<span style='color:{muted}'>{html.escape(self.t('report.why'))} "
                 f"{html.escape(self.t(rec.reason_key, **rec.params))}</span>"
                 + (f"<ul>{files}</ul>" if files else "")
-                + (f"<i style='color:{muted}'>{html.escape(self.t('report.more_files', count=more))}</i>" if more > 0 else "")
+                + (f"<i style='color:{muted}'>{html.escape(self.t('report.more_files', count=more))}</i><br>" if more > 0 else "")
+                + (f"<span style='font-size:12px'>{actions}</span>" if actions else "")
                 + "</div>")
-        return "".join(parts) or f"<p>{html.escape(self.t('report.no_recommendations'))}</p>"
+        if not result.recommendations:
+            parts.append(f"<p>{html.escape(self.t('report.no_recommendations'))}</p>")
+        return "".join(parts)
+
+    # ------------------------------------------------------------------ actions
+    def _on_link(self, url: QUrl) -> None:
+        """``reveal:<rec>:<file>``, ``copy:<rec>`` or ``export:<rec>`` from the recommendations text."""
+        entry = self.state.current_entry()
+        if entry is None or entry.result is None:
+            return
+        action, _, rest = url.toString().partition(":")
+        parts = rest.split(":")
+        try:
+            rec = entry.result.recommendations[int(parts[0])]
+        except (ValueError, IndexError):
+            return
+        if action == "reveal" and len(parts) > 1 and parts[1].isdigit() and int(parts[1]) < len(rec.files):
+            path = dataset_file(entry.path, rec.files[int(parts[1])])
+            if path is not None:
+                reveal(path)
+        elif action == "copy":
+            copy_text("\n".join(rec.files))
+            self.copied.emit("gui.status.copied_files")
+        elif action == "export":
+            save_rows(self, self.t, pd.DataFrame({"file": list(rec.files)}), dataset_roots(self.state),
+                      f"{rec.code}_files")
+
+    def _copy_command(self) -> None:
+        if self.command_text.text():
+            copy_text(self.command_text.text())
+            self.copied.emit("gui.status.copied_command")
 
 
 def model_advice_html(t: Translate, result, palette: UiPalette) -> str:

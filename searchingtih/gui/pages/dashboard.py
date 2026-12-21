@@ -1,30 +1,43 @@
-"""'Algorithms' page: algorithm cards, their parameters, dataset/training information and the start button.
+"""'Algorithms' page: every analysis setting in one place — algorithm cards and their parameters,
+dataset/training information, checks and thresholds, settings-file import/export — and the start button.
 
-Results are shown on the separate 'Results' page (results_page.py) after the analysis.
+Results are shown on the separate 'Results' page (results_page.py) after the analysis. Interface
+preferences (theme, language, animations) are in the Settings dialog.
 """
 
 from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
+from pathlib import Path
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QPushButton, QSpinBox, QDoubleSpinBox,
-                               QWidget)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QPushButton, QSpinBox,
+                               QDoubleSpinBox, QWidget)
 
 from searchingtih.core.algorithms import get_algorithm, list_algorithms
+from searchingtih.core.config import AnalysisConfig, load_config, save_config
+from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.options import BALANCING_TARGETS
 from searchingtih.gui.state import AppState
+from searchingtih.gui.theme import resolve
 from searchingtih.gui.widgets.algorithms import AlgorithmCard, ParamForm
 from searchingtih.gui.widgets.common import panel
+from searchingtih.gui.widgets.nav import ToggleSwitch
 
 Translate = Callable[..., str]
 
 
+#: Width of the number fields in the analysis-settings panel (px).
+FIELD_PX = 150
+
+
 class DashboardPage(QWidget):
-    """Algorithm and parameter selection."""
+    """Algorithm and parameter selection, checks, thresholds and settings files."""
 
     start_requested = Signal()
+    config_loaded = Signal()                 # a settings file replaced the configuration: rebuild the page
+    error = Signal(object)                   # SearchingtihError or (key, params) to show
 
     def __init__(self, state: AppState, t: Translate) -> None:
         super().__init__()
@@ -63,10 +76,12 @@ class DashboardPage(QWidget):
         params_layout.addStretch(1)
         params_row.addWidget(params_box, 1)
         params_row.addWidget(self._global_settings(), 1)
+        params_row.addWidget(self._analysis_settings(), 1)
         layout.addLayout(params_row)
         self._on_focus(self._focused)
 
         self.start_button = QPushButton(self.t("gui.dashboard.start"))
+        self.start_button.setToolTip(self.t("gui.shortcut.start"))
         self.start_button.setObjectName("primary")
         self.start_button.clicked.connect(self.start_requested)
         layout.addWidget(self.start_button)
@@ -107,6 +122,88 @@ class DashboardPage(QWidget):
         layout.addLayout(form)
         layout.addStretch(1)
         return box
+
+    def _analysis_settings(self) -> QWidget:
+        """Checks and thresholds (formerly in the Settings dialog) and settings-file import/export."""
+        box, layout, _ = panel(self.t("gui.settings.group.analysis"))
+        config = self.state.config
+        palette = resolve(self.state.theme)
+        form = QFormLayout()
+        self.check_images, self.run_leakage = ToggleSwitch(palette), ToggleSwitch(palette)
+        self.check_images.setChecked(config.load.check_image_names)
+        self.run_leakage.setChecked(config.run_leakage)
+        self.check_images.setAccessibleName(self.t("gui.settings.check_images"))
+        self.run_leakage.setAccessibleName(self.t("gui.settings.run_leakage"))
+        # Ranges follow the options' own validation (ValidationOptions / DistributionOptions).
+        self.iou, self.ratio, self.seed = QDoubleSpinBox(), QDoubleSpinBox(), QSpinBox()
+        self.iou.setDecimals(3)
+        self.iou.setRange(0.001, 1.0)
+        self.iou.setSingleStep(0.05)
+        self.iou.setValue(config.validation.near_duplicate_iou)
+        self.ratio.setDecimals(3)        # same precision as stored: an untouched value never changes
+        self.ratio.setRange(1.01, 1000.0)
+        self.ratio.setSingleStep(0.5)
+        self.ratio.setValue(config.distribution.consistency_ratio)
+        self.seed.setRange(0, 2_147_483_647)   # the largest value a spin box can hold
+        self.seed.setValue(config.algorithms.seed)
+        for field in (self.iou, self.ratio, self.seed):
+            field.setFixedWidth(FIELD_PX)
+            field.valueChanged.connect(self._on_checks)
+        for switch in (self.check_images, self.run_leakage):
+            switch.toggled.connect(self._on_checks)
+        form.addRow(self.t("gui.settings.check_images"), self.check_images)
+        form.addRow(self.t("gui.settings.run_leakage"), self.run_leakage)
+        form.addRow(self.t("gui.settings.near_duplicate_iou"), self.iou)
+        form.addRow(self.t("gui.settings.consistency_ratio"), self.ratio)
+        form.addRow(self.t("gui.settings.seed"), self.seed)
+        layout.addLayout(form)
+        layout.addStretch(1)
+        files = QHBoxLayout()
+        for key, slot in (("gui.settings.load", self._load_file), ("gui.settings.save", self._save_file)):
+            button = QPushButton(self.t(key))
+            button.setObjectName("link")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(slot)
+            files.addWidget(button)
+        files.addStretch(1)
+        layout.addLayout(files)
+        return box
+
+    def _collect_checks(self) -> AnalysisConfig:
+        config = self.state.config
+        return config.replace(
+            load=dataclasses.replace(config.load, check_image_names=self.check_images.isChecked()),
+            validation=dataclasses.replace(config.validation, near_duplicate_iou=round(self.iou.value(), 3)),
+            distribution=dataclasses.replace(config.distribution, consistency_ratio=round(self.ratio.value(), 3)),
+            algorithms=dataclasses.replace(config.algorithms, seed=self.seed.value()),
+            run_leakage=self.run_leakage.isChecked())
+
+    def _on_checks(self, *_: object) -> None:
+        try:
+            self.state.set_config(self._collect_checks())
+        except SearchingtihError as exc:
+            self.error.emit(exc)
+
+    def _load_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, self.t("gui.settings.load"), "", "JSON (*.json)")
+        if path:
+            try:
+                self.state.set_config(load_config(path))
+            except SearchingtihError as exc:
+                self.error.emit(exc)
+                return
+            self.config_loaded.emit()
+
+    def _save_file(self) -> None:
+        from searchingtih.report.render import check_output_path   # noqa: PLC0415 - report layer only when used
+
+        path, _ = QFileDialog.getSaveFileName(self, self.t("gui.settings.save"), "searchingtih.json", "JSON (*.json)")
+        if path:
+            try:
+                check_output_path(Path(path), [d.path for d in self.state.datasets])   # never into a dataset
+                save_config(self.state.config, Path(path))
+            except (SearchingtihError, OSError) as exc:
+                self.error.emit(exc if isinstance(exc, SearchingtihError) else ("gui.error.save_failed", {"path": path}))
 
     # ------------------------------------------------------------------ events
     def _selection(self):

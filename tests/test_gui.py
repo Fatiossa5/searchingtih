@@ -202,11 +202,11 @@ def test_validation_lists_unparseable_lines_and_status_survives_language_change(
     files = [page.issues.item(r, 2).text() for r in range(page.issues.rowCount())]
     assert any(f.endswith(f"{label.name}:{len(label.read_text().splitlines())}") for f in files)   # file:line
 
-    finished = window.status_text.toolTip()                                  # full text (label is elided)
+    finished = window.status_text.accessibleName()                                  # full text (label is elided; the tooltip is the same, HTML-escaped)
     window.state.set_language("en")
     app.processEvents()
-    assert window.status_text.toolTip() != finished                          # re-translated, not reset
-    assert window.status_text.toolTip() == window.t("gui.status.finished", count=len(result.recommendations),
+    assert window.status_text.accessibleName() != finished                          # re-translated, not reset
+    assert window.status_text.accessibleName() == window.t("gui.status.finished", count=len(result.recommendations),
                                                  errors=result.n_errors)
     assert window.overlay.mode == "hidden"            # rebuilt overlay is never stuck on the spinner
     assert not errors
@@ -227,13 +227,13 @@ def test_settings_dialog_returns_theme_and_language(app) -> None:
     from searchingtih.gui.settings_dialog import SettingsDialog
 
     window = MainWindow()
-    dialog = SettingsDialog(window.state.config, "tr", window.t, lambda exc: None, window, theme="dark")
+    dialog = SettingsDialog("tr", window.t, window, theme="dark")
     dialog.theme.group.button(2).click()          # "system"
     dialog.language.group.button(1).click()       # "en"
-    dialog.run_leakage.click()
+    dialog.show_overlay.click()
     dialog._accept()
     assert (dialog.result_theme, dialog.result_language) == ("system", "en")
-    assert dialog.result_config.run_leakage != window.state.config.run_leakage
+    assert dialog.result_show_overlay is False
     window.close()
 
 

@@ -289,10 +289,14 @@ def _dialog(widgets, **kwargs) -> SettingsDialog:
     return dialog
 
 
-def test_settings_accept_without_changes_keeps_defaults(app, widgets) -> None:
-    """Opening the dialog and pressing Save changes no preference."""
+def test_settings_without_changes_keeps_defaults(app, widgets) -> None:
+    """Opening and closing the dialog changes no preference and reports no change."""
     dialog = _dialog(widgets, theme="light")
-    dialog._accept()
+    changes: list = []
+    dialog.changed.connect(lambda: changes.append(1))
+    dialog.theme.group.button(1).click()          # the current choice again: not a change
+    dialog.accept()
+    assert not changes
     assert (dialog.result_theme, dialog.result_language) == ("light", "tr")
     assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)
 
@@ -305,12 +309,14 @@ def test_settings_theme_buttons_reflect_current_theme(app, widgets, theme: str) 
 
 
 def test_settings_behaviour_switches_reach_the_result(app, widgets) -> None:
-    """The animation and analysis-circle switches start on the current values and are returned on Save."""
+    """The animation and analysis-circle switches start on the current values; each click is reported at once."""
     dialog = _dialog(widgets, reduce_motion=True, show_overlay=False)
+    changes: list = []
+    dialog.changed.connect(lambda: changes.append((dialog.result_reduce_motion, dialog.result_show_overlay)))
     assert dialog.reduce_motion.isChecked() and not dialog.show_overlay.isChecked()
     dialog.reduce_motion.click()
     dialog.show_overlay.click()
-    dialog._accept()
+    assert changes == [(False, False), (False, True)]
     assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)
 
 
@@ -514,6 +520,8 @@ def test_donut_view_min_height_grows_with_rows_and_placeholder_resets(app, widge
     widgets.append(view)
     view.resize(DONUT_MIN_PX + 10, 400)
     view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, T, DARK, columns), 3)
+    assert view._columns == 0                 # not on screen: nothing drawn yet
+    view._relayout()                          # what showing it does
     assert view._columns == 1 and view.minimumHeight() == 3 * DONUT_ROW_PX + DONUT_LEGEND_PX
     view.set_placeholder("nothing")
     assert view._builder is None and view.minimumHeight() == DONUT_ROW_PX + DONUT_LEGEND_PX

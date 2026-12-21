@@ -171,9 +171,9 @@ class ComparePage(QWidget):
             widget.fill(headers, _frame_rows(frame))
         headers, frame = tables["share"]
         self.share.fill(headers, _frame_rows(frame, 1))
-        self.share_chart.set_figure(charts.dataset_class_share(result.class_share, t, self.charts))
+        self.share_chart.set_chart(lambda: charts.dataset_class_share(result.class_share, t, self.charts))
         if len(keys) > 2:
-            self.divergence_chart.set_figure(charts.divergence_matrix(result.divergence, keys, t, self.charts))
+            self.divergence_chart.set_chart(lambda: charts.divergence_matrix(result.divergence, keys, t, self.charts))
         else:
             self.divergence_chart.set_placeholder(t("gui.compare.matrix_needs_three"))
         self.issues.setPlainText("\n".join(f"• {t(i.message_key, **i.params)}" for i in result.issues)

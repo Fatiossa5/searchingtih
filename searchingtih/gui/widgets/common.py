@@ -6,6 +6,7 @@ import html
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import shiboken6
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -73,6 +74,29 @@ class StatCard(QFrame):
         count_up(self, value, lambda v: self.value.setText(fmt(v)))
 
 
+#: Views waiting to draw their chart; one is drawn per event-loop turn (see :func:`_queue_draw`).
+_DRAW_QUEUE: list[ChartView] = []
+
+
+def _queue_draw(view: ChartView) -> None:
+    """Draw ``view``'s pending chart on a later turn: one chart per turn, with painting and input
+    handled in between, so several large charts never add up to one long freeze."""
+    if view not in _DRAW_QUEUE:
+        _DRAW_QUEUE.append(view)
+    if len(_DRAW_QUEUE) == 1:
+        QTimer.singleShot(0, _draw_next)
+
+
+def _draw_next() -> None:
+    while _DRAW_QUEUE:
+        view = _DRAW_QUEUE.pop(0)
+        if shiboken6.isValid(view) and view.isVisible():   # hidden again: drawn when shown
+            view._draw_pending()
+            break
+    if _DRAW_QUEUE:
+        QTimer.singleShot(0, _draw_next)
+
+
 class ChartView(QWidget):
     """Hosts a matplotlib Figure (built by searchingtih.report.charts) or a placeholder text."""
 
@@ -81,6 +105,7 @@ class ChartView(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._widget: QWidget | None = None
+        self._pending: Callable[[], Figure] | None = None     # chart to draw once the view is shown
         self.set_placeholder(placeholder)
 
     def _replace(self, widget: QWidget) -> None:
@@ -92,7 +117,31 @@ class ChartView(QWidget):
         self._widget = widget
         self._layout.addWidget(widget)
 
+    def set_chart(self, build: Callable[[], Figure]) -> None:
+        """Draw ``build()`` once the view is on screen, on a later event-loop turn.
+
+        Charts on hidden tabs are not drawn until shown, and charts are drawn one per turn, so showing
+        a large result never freezes the window. The previous content stays until then.
+        """
+        self._pending = build
+        if self.isVisible():
+            _queue_draw(self)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        if self._wants_draw():
+            _queue_draw(self)
+
+    def _wants_draw(self) -> bool:
+        return self._pending is not None
+
+    def _draw_pending(self) -> None:
+        build, self._pending = self._pending, None
+        if build is not None:
+            self.set_figure(build())
+
     def set_figure(self, figure: Figure) -> None:
+        self._pending = None
         canvas = FigureCanvasQTAgg(figure)
         canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         # A figure canvas defaults to its figure size as minimum; let layouts shrink it instead of overflowing.
@@ -100,6 +149,7 @@ class ChartView(QWidget):
         self._replace(canvas)
 
     def set_placeholder(self, text: str) -> None:
+        self._pending = None
         label = QLabel(text)
         label.setObjectName("muted")
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -123,6 +173,13 @@ class DonutView(ChartView):
     def set_donuts(self, builder: Callable[[int], Figure], count: int) -> None:
         """``builder(columns)`` draws the figure; ``count`` donuts are laid out in rows as needed."""
         self._builder, self._count, self._columns = builder, max(1, count), 0
+        if self.isVisible():
+            _queue_draw(self)              # hidden: drawn when shown (showEvent)
+
+    def _wants_draw(self) -> bool:
+        return self._builder is not None and self._columns == 0
+
+    def _draw_pending(self) -> None:
         self._relayout()
 
     def set_placeholder(self, text: str) -> None:
@@ -143,7 +200,8 @@ class DonutView(ChartView):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        QTimer.singleShot(0, self, self._relayout)   # never swap the canvas inside its own resize
+        if self.isVisible():
+            QTimer.singleShot(0, self, self._relayout)   # never swap the canvas inside its own resize
 
 
 class DataTable(QTableWidget):

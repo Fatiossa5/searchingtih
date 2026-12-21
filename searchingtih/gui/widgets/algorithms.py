@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from searchingtih.core.algorithms import Algorithm, ParamSpec, is_available
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.gui.widgets.wheel_guard import guard_wheel
 
 Translate = Callable[..., str]
 
@@ -60,7 +61,13 @@ class AlgorithmCard(QFrame):
 
 
 def _editor(spec: ParamSpec, value: Any) -> QWidget:
-    """Input widget matching a ParamSpec."""
+    """Input widget matching a ParamSpec (wheel-guarded: it is created after the page was built)."""
+    box = _new_editor(spec, value)
+    guard_wheel(box)
+    return box
+
+
+def _new_editor(spec: ParamSpec, value: Any) -> QWidget:
     if spec.kind == "choice":
         box = QComboBox()
         box.addItems(list(spec.choices))

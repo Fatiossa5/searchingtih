@@ -218,17 +218,17 @@ class ResultsPage(QWidget):
         class_boxes, names, splits = result.distribution.class_boxes, result.dataset.class_names, list(result.dataset.splits)
         self.class_donut.set_donuts(
             lambda columns: charts.class_donut(class_boxes, names, splits, t, self.charts, columns), len(splits))
-        self.class_chart.set_figure(charts.class_distribution(class_boxes, names, splits, t, self.charts))
+        self.class_chart.set_chart(lambda: charts.class_distribution(class_boxes, names, splits, t, self.charts))
 
     def _show_algorithms(self, result) -> None:
         t = self.t
         algos = result.algorithms
         names = [t(f"algo.{a.algorithm}.name") for a in algos]
         if algos:
-            self.findings_chart.set_figure(charts.algorithm_bars(names, [a.n_findings for a in algos],
-                                                                 t("report.axis.findings"), t, self.charts))
-            self.duration_chart.set_figure(charts.algorithm_bars(names, [round(a.duration_s, 2) for a in algos],
-                                                                 t("report.axis.seconds"), t, self.charts))
+            self.findings_chart.set_chart(lambda: charts.algorithm_bars(names, [a.n_findings for a in algos],
+                                                                         t("report.axis.findings"), t, self.charts))
+            self.duration_chart.set_chart(lambda: charts.algorithm_bars(names, [round(a.duration_s, 2) for a in algos],
+                                                                         t("report.axis.seconds"), t, self.charts))
         else:
             self.findings_chart.set_placeholder(t("gui.dashboard.no_algorithms"))
             self.duration_chart.set_placeholder("")
@@ -247,14 +247,14 @@ class ResultsPage(QWidget):
         command = training_command(result)
         self.command_text.setText(command)
         self.command_button.setEnabled(bool(command))
-        self.heatmap.set_figure(charts.center_heatmap(result.geometry.heatmap, t, self.charts))
+        self.heatmap.set_chart(lambda: charts.center_heatmap(result.geometry.heatmap, t, self.charts))
         if len(result.geometry.train_size_buckets):
-            self.sizes.set_figure(charts.size_buckets(result.geometry.train_size_buckets,
-                                                      result.dataset.class_names, t, self.charts))
+            self.sizes.set_chart(lambda: charts.size_buckets(result.geometry.train_size_buckets,
+                                                              result.dataset.class_names, t, self.charts))
         else:
             self.sizes.set_placeholder(t("report.none"))
-        self.per_image.set_figure(charts.boxes_per_image(result.distribution.boxes_per_image_hist,
-                                                         list(result.dataset.splits), t, self.charts))
+        self.per_image.set_chart(lambda: charts.boxes_per_image(result.distribution.boxes_per_image_hist,
+                                                                 list(result.dataset.splits), t, self.charts))
         groups = result.leakage.groups if result.leakage is not None else None
         if groups is not None and len(groups):
             self.leakage.fill([t("report.col.level"), t("report.col.group"), t("report.col.split"),

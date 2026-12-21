@@ -26,7 +26,7 @@ import shiboken6  # noqa: E402
 matplotlib.use("QtAgg")
 
 import pandas as pd  # noqa: E402
-from PySide6.QtCore import QPoint, QSettings, Qt, QUrl  # noqa: E402
+from PySide6.QtCore import QObject, QPoint, QSettings, Qt, QUrl, Signal  # noqa: E402
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QWidget  # noqa: E402
@@ -699,19 +699,20 @@ def test_background_task_refuses_second_start_while_busy(app) -> None:
 
 # ---------------------------------------------------------------------------------------------- settings_dialog.py
 def test_settings_dialog_new_signature_and_results(app, widgets) -> None:
-    """The dialog starts from the given preferences (result_* unchanged until OK) and OK stores the edited ones."""
+    """The dialog starts from the given preferences and every edit is stored (and reported) at once."""
     dialog = SettingsDialog("en", T, None, theme="light", palette=LIGHT_UI, reduce_motion=True, show_overlay=False)
     widgets.append(dialog)
     assert (dialog.result_language, dialog.result_theme) == ("en", "light")
     assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (True, False)
     assert dialog.reduce_motion.isChecked() and not dialog.show_overlay.isChecked()
     assert dialog.theme.value() == "light" and dialog.language.value() == "en"
+    changes: list = []
+    dialog.changed.connect(lambda: changes.append(1))
     dialog.reduce_motion.setChecked(False)
     dialog.show_overlay.setChecked(True)
     dialog.language.group.button(dialog.language._values.index("tr")).click()
     dialog.theme.group.button(dialog.theme._values.index("dark")).click()
-    assert dialog.result_reduce_motion is True        # not applied before OK
-    dialog._accept()
+    assert len(changes) == 4
     assert (dialog.result_language, dialog.result_theme) == ("tr", "dark")
     assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)
 
@@ -729,14 +730,21 @@ def test_open_settings_applies_preferences(app, widgets, monkeypatch) -> None:
     motion is switched globally through prefs_changed)."""
     passed: dict = {}
 
-    class Fake:
+    class Fake(QObject):
+        changed = Signal()
+
         def __init__(self, language, t, parent, **kwargs):
+            super().__init__()
             passed.update(kwargs, language=language)
             self.result_language, self.result_theme = "en", kwargs["theme"]
             self.result_reduce_motion, self.result_show_overlay = True, False
 
+        def refresh(self, palette=None) -> None:
+            passed["refreshed"] = True
+
         def exec(self):  # noqa: A003
-            return 1
+            self.changed.emit()
+            return 0
 
     monkeypatch.setattr(main_window_module, "SettingsDialog", Fake)
     window = MainWindow(AppState(language="en"))
@@ -745,6 +753,7 @@ def test_open_settings_applies_preferences(app, widgets, monkeypatch) -> None:
     assert passed["reduce_motion"] is False and passed["show_overlay"] is True and "palette" in passed
     assert (window.state.reduce_motion, window.state.show_overlay) == (True, False)
     assert reduced_motion() is True
+    assert "refreshed" not in passed          # same language and colors: the open dialog is not redrawn
 
 
 # ---------------------------------------------------------------------------------------------- dashboard.py

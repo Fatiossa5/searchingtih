@@ -206,7 +206,8 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
 - **Geçmiş (sol liste):** analiz edilen setler oturumlar arasında hatırlanır. Her satırda özet
   (görsel ve sınıf sayısı, hazırlık puanı) ve son analiz tarihi yazar. Sağ tık menüsü: **Yeniden analiz et**,
   **Klasörü aç**, **Yolu kopyala**, **Listeden kaldır** (kayıtlı sonucu da siler).
-- **Arka planda analiz:** analiz ayrı bir iş parçacığında çalışır. Analiz animasyonundaki **Arka planda
+- **Arka planda analiz:** analiz ayrı bir süreçte (process) çalışır, bu yüzden büyük veri setlerinde de pencere
+  takılmaz; sonuç önbelleğe de o süreçte yazılır. Analiz animasyonundaki **Arka planda
   sürdür** düğmesiyle (ya da Ayarlar'da animasyon kapatılarak) pencere kullanılmaya devam edilir; ilerleme
   üst çubukta ve geçmiş satırında görünür. Analiz bitince kapatılana kadar duran bir bilgi şeridi
   ("Sonuçları göster") çıkar; pencere arkadaysa görev çubuğunda uyarı verilir. `Esc` analizi iptal eder.
@@ -220,7 +221,7 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
 - **Ayarlar:** analiz ayarlarının tamamı (kontroller, eşikler, algoritmalar, JSON ayar dosyası yükleme/kaydetme)
   **Algoritmalar** sayfasında tek yerdedir. Ayarlar penceresi (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
   tema (koyu / açık / sistem), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
-  arka planda çalışır) ve animasyonları azalt.
+  arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
 
 Klavye kısayolları:
 
@@ -364,7 +365,10 @@ Testler `tests/fixtures/synthetic.py` ile sentetik veri setleri üretir; gerçek
 Hazır derlenmiş sürümler [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) sayfasındadır.
 
 **Windows:** `Searchingtih-vX.Y.Z-windows-x64.zip` dosyasını çıkarıp `Searchingtih\Searchingtih.exe`
-dosyasını çalıştırın.
+dosyasını çalıştırın. Bu dosya küçük bir başlatıcıdır: bir kez klasörünün içinden açıldıktan sonra masaüstüne
+ya da başka bir yere taşınabilir veya kopyalanabilir, uygulamayı yine bulur. Uygulamanın kendisi `app\`
+klasöründedir; `app\Searchingtih.exe` yanındaki `_internal` klasörü olmadan çalışmaz, bu yüzden onu tek başına
+taşımayın.
 
 **Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 ve sonrası):
 
@@ -390,7 +394,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1
 bash packaging/build_app.sh
 ```
 
-Çıktı `dist/Searchingtih/` klasörüdür (tek klasör, konsolsuz); Linux betiği ayrıca
+Çıktı `dist/Searchingtih/` klasörüdür (tek klasör, konsolsuz; Windows'ta başlatıcı `Searchingtih.exe` ve
+uygulama `app\` klasörü); Linux betiği ayrıca
 `dist/Searchingtih-vX.Y.Z-linux-<mimari>.tar.gz` arşivini üretir. Her `vX.Y.Z` etiketinde GitHub Actions
 iki platformu da derler, kısa bir açılış testi yapar ve dosyaları taslak bir release'e ekler.
 

@@ -13,7 +13,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget  # noqa: E402
 
-from searchingtih.gui.widgets.wheel_guard import install_wheel_guard  # noqa: E402
+from searchingtih.gui.widgets.wheel_guard import guard_wheel  # noqa: E402
 
 # One QApplication for the whole module: a local one is destroyed when the test returns and breaks later tests.
 _APP = QApplication.instance() or QApplication([])
@@ -27,8 +27,6 @@ def _wheel(widget: QWidget) -> None:
 
 def test_wheel_scrolls_page_not_value() -> None:
     app = _APP
-    install_wheel_guard(app)
-    install_wheel_guard(app)                       # idempotent
     page = QWidget()
     layout = QVBoxLayout(page)
     spin, combo = QSpinBox(), QComboBox()
@@ -37,6 +35,8 @@ def test_wheel_scrolls_page_not_value() -> None:
     layout.addWidget(spin)
     layout.addWidget(combo)
     page.setMinimumHeight(3000)
+    guard_wheel(page)
+    guard_wheel(page)                              # idempotent
     area = QScrollArea()
     area.setWidget(page)
     area.resize(300, 200)

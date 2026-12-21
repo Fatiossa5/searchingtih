@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import functools
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -36,9 +38,24 @@ class AdviceResult:
 def load_rules(path: str | Path | None = None) -> dict[str, Any]:
     """Read and validate ``rules.yaml`` (the packaged one unless ``path`` is given).
 
+    The packaged file is parsed once per process; every call returns its own copy.
+
     Raises:
         SearchingtihError: ``rules_invalid`` if the file is unreadable or misses sections.
     """
+    if path is None:
+        return copy.deepcopy(_packaged_rules())
+    return _read_rules(path)
+
+
+@functools.cache
+def _packaged_rules() -> dict[str, Any]:
+    """The packaged ``rules.yaml``, parsed once (callers get copies, see :func:`load_rules`)."""
+    return _read_rules(None)
+
+
+def _read_rules(path: str | Path | None) -> dict[str, Any]:
+    """Read, size-check and validate a rules file (``None`` = the packaged one)."""
     try:
         if path is None:
             text = resources.files("searchingtih.core.advisor").joinpath("rules.yaml").read_text(encoding="utf-8")

@@ -231,7 +231,6 @@ def test_settings_dialog_returns_theme_and_language(app) -> None:
     dialog.theme.group.button(2).click()          # "system"
     dialog.language.group.button(1).click()       # "en"
     dialog.show_overlay.click()
-    dialog._accept()
     assert (dialog.result_theme, dialog.result_language) == ("system", "en")
     assert dialog.result_show_overlay is False
     window.close()
@@ -289,6 +288,7 @@ def test_donuts_wrap_into_rows_when_narrow(app) -> None:
     view = DonutView()
     view.resize(DONUT_MIN_PX + 20, 400)
     view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, lambda k, **p: k, DARK, columns), 3)
+    view._relayout()                              # drawn when shown; the view is never shown here
     assert view._columns == 1
     view.resize(DONUT_MIN_PX * 3 + 10, 400)
     view._relayout()

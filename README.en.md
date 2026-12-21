@@ -204,7 +204,8 @@ Running without arguments opens the app (if PySide6 is not installed the help te
 - **History (left list):** analysed datasets are remembered between sessions. Each row shows a summary (images
   and classes, readiness score) and the date of the last analysis. Right-click menu: **Analyse again**,
   **Open folder**, **Copy path**, **Remove from list** (also deletes its stored result).
-- **Background analysis:** the analysis runs in a worker thread. With **Continue in background** on the
+- **Background analysis:** the analysis runs in a separate process, so the window stays smooth even on large
+  datasets; that process also writes the result cache. With **Continue in background** on the
   analysis animation (or with the animation switched off in Settings) the window stays usable; progress is shown
   in the top bar and in the history row. When it finishes, a banner ("Show results") stays until closed; if the
   window is in the background the taskbar alerts. `Esc` cancels the analysis.
@@ -217,7 +218,8 @@ Running without arguments opens the app (if PySide6 is not installed the help te
 - **Settings:** every analysis setting (checks, thresholds, algorithms, loading/saving a JSON settings file) is in
   one place, the **Algorithms** page. The Settings dialog (`Ctrl+,`) only holds interface preferences: theme
   (dark / light / system), language, show the animation in the middle during an analysis (when off, the analysis
-  runs in the background right away) and reduce animations.
+  runs in the background right away) and reduce animations. Changes apply as soon as they are made; there is no
+  OK button.
 
 Keyboard shortcuts:
 
@@ -362,7 +364,10 @@ Tests build synthetic datasets with `tests/fixtures/synthetic.py`; no real datas
 
 Prebuilt versions are on the [Releases](https://github.com/Fatiossa5/searchingtih/releases/latest) page.
 
-**Windows:** extract `Searchingtih-vX.Y.Z-windows-x64.zip` and run `Searchingtih\Searchingtih.exe`.
+**Windows:** extract `Searchingtih-vX.Y.Z-windows-x64.zip` and run `Searchingtih\Searchingtih.exe`. That file is
+a small launcher: once it has been opened from inside its folder it can be moved or copied anywhere (e.g. to the
+desktop) and still finds the application. The application itself is in `app\`; `app\Searchingtih.exe` does not
+run without the `_internal` folder next to it, so do not move it on its own.
 
 **Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 and newer):
 
@@ -388,7 +393,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build_app.ps1
 bash packaging/build_app.sh
 ```
 
-The output is the `dist/Searchingtih/` folder (one folder, no console); the Linux script also produces
+The output is the `dist/Searchingtih/` folder (one folder, no console; on Windows the launcher `Searchingtih.exe`
+and the application folder `app\`); the Linux script also produces
 `dist/Searchingtih-vX.Y.Z-linux-<arch>.tar.gz`. On every `vX.Y.Z` tag, GitHub Actions builds both platforms,
 runs a short start-up test and attaches the files to a draft release.
 

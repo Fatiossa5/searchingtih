@@ -24,7 +24,7 @@ def run_gui(argv: list[str] | None = None) -> int:
     app.setDesktopFileName("searchingtih")   # Linux/Wayland: links the window to searchingtih.desktop (icon)
     app.setWindowIcon(app_icon())
     settings = app_settings()
-    window = MainWindow(restore_state(settings), settings, analyze_on_start=True)
+    window = MainWindow(restore_state(settings), settings, analyze_on_start=True, prewarm=True)
     window.showMaximized()
     return app.exec()
 

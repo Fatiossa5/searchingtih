@@ -30,6 +30,7 @@ from searchingtih.gui import main_window as main_window_module  # noqa: E402
 from searchingtih.gui import theme as theme_module  # noqa: E402
 from searchingtih.gui.main_window import NAV_INDEX, MainWindow  # noqa: E402
 from searchingtih.gui.theme import DARK_UI, LIGHT_UI, stylesheet  # noqa: E402
+from searchingtih.i18n import Translator  # noqa: E402
 from tests.fixtures.synthetic import DatasetSpec, build_dataset  # noqa: E402
 
 FAST = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))
@@ -42,13 +43,14 @@ class FakeRunner(QObject):
     finished = Signal(object)
     failed = Signal(str, dict)
 
-    def __init__(self) -> None:
+    def __init__(self, prewarm: bool = False) -> None:
         super().__init__()
+        self.prewarm = prewarm
         self.busy = False
         self.started: list[Path] = []
         self.cancelled = 0
 
-    def start(self, path: Path, config: AnalysisConfig) -> None:
+    def start(self, path: Path, config: AnalysisConfig, cache_dir: Path | None = None) -> None:
         if not self.busy:
             self.busy = True
             self.started.append(path)
@@ -449,18 +451,17 @@ def test_system_is_dark_returns_a_bool(app) -> None:
 
 # ---------------------------------------------------------------------------------------------- settings via window
 def test_open_settings_applies_theme_language_and_prefs(app, make_window, fake, monkeypatch) -> None:
-    """Saving the settings dialog updates the state, restyles the app and rebuilds in the new language."""
+    """Each change in the settings dialog updates the state, restyles the app and rebuilds in the new language."""
     from searchingtih.gui.settings_dialog import SettingsDialog
 
-    class Accepting(SettingsDialog):
+    class Clicking(SettingsDialog):
         def exec(self) -> int:
             self.theme.group.button(1).click()        # light
             self.language.group.button(1).click()     # en
             self.reduce_motion.click()
-            self._accept()
             return 1
 
-    monkeypatch.setattr(main_window_module, "SettingsDialog", Accepting)
+    monkeypatch.setattr(main_window_module, "SettingsDialog", Clicking)
     window = make_window()
     window.open_settings()
     assert (window.state.theme, window.state.language) == ("light", "en")
@@ -471,21 +472,37 @@ def test_open_settings_applies_theme_language_and_prefs(app, make_window, fake, 
     window.close()
 
 
-def test_cancelled_settings_change_nothing(app, make_window, fake, monkeypatch) -> None:
-    """Closing the dialog with Cancel leaves theme, language, preferences and configuration untouched."""
+def test_settings_apply_while_the_dialog_is_open(app, make_window, fake, monkeypatch) -> None:
+    """There is no OK button: the window has the new theme before the dialog closes, and the open dialog
+    is redrawn in the new language; closing without changes changes nothing."""
     from searchingtih.gui.settings_dialog import SettingsDialog
 
-    class Rejecting(SettingsDialog):
+    seen: list = []
+
+    class Live(SettingsDialog):
         def exec(self) -> int:
-            self.theme.group.button(1).click()
-            self.language.group.button(1).click()
+            self.theme.group.button(1).click()        # light
+            seen.append((window.state.theme, window.palette_ == LIGHT_UI, LIGHT_UI.page in app.styleSheet()))
+            self.language.group.button(1).click()     # en
+            seen.append((window.state.language, self.windowTitle(), self.theme.value()))
+            return 0                                  # closed with the window's close button
+
+    monkeypatch.setattr(main_window_module, "SettingsDialog", Live)
+    window = make_window()
+    window.open_settings()
+    assert seen[0] == ("light", True, True)
+    assert seen[1] == ("en", Translator("en").t("gui.settings.title"), "light")   # rebuilt, choice kept
+    assert (window.state.theme, window.state.language) == ("light", "en")
+
+    class Untouched(SettingsDialog):
+        def exec(self) -> int:
             return 0
 
-    monkeypatch.setattr(main_window_module, "SettingsDialog", Rejecting)
-    window = make_window()
-    before = (window.state.theme, window.state.language, window.state.config)
+    monkeypatch.setattr(main_window_module, "SettingsDialog", Untouched)
+    before = (window.state.theme, window.state.language, window.state.config, window.palette_)
     window.open_settings()
-    assert (window.state.theme, window.state.language, window.state.config) == before
+    assert (window.state.theme, window.state.language, window.state.config, window.palette_) == before
+    window.state.set_theme("dark")
     window.close()
 
 

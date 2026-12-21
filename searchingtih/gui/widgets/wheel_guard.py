@@ -9,7 +9,8 @@ _GUARDED = (QAbstractSpinBox, QComboBox)
 
 
 class WheelGuard(QObject):
-    """Application-wide event filter.
+    """Event filter installed on each guarded widget (never application-wide: a Python filter on the
+    application would run for every event of every widget and slow the whole interface down).
 
     A wheel event over an unfocused spin box / combo box is not given to it; it scrolls the
     enclosing scroll area instead. Guarded widgets get ``Qt.StrongFocus`` so the wheel cannot focus
@@ -17,14 +18,15 @@ class WheelGuard(QObject):
     """
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt API
-        if event.type() == QEvent.Type.Wheel and isinstance(obj, _GUARDED):
-            obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            if not obj.hasFocus():
-                area = _scroll_area(obj)
-                if area is not None:
-                    QApplication.sendEvent(area.verticalScrollBar(), event)
-                return True      # consumed: the value never changes
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, _GUARDED) and not obj.hasFocus():
+            area = _scroll_area(obj)
+            if area is not None:
+                QApplication.sendEvent(area.verticalScrollBar(), event)
+            return True      # consumed: the value never changes
         return False
+
+
+_GUARD: WheelGuard | None = None
 
 
 def _scroll_area(widget: QWidget) -> QScrollArea | None:
@@ -34,8 +36,13 @@ def _scroll_area(widget: QWidget) -> QScrollArea | None:
     return parent
 
 
-def install_wheel_guard(app: QApplication) -> None:
-    """Install the guard once per application (idempotent)."""
-    if getattr(app, "_wheel_guard", None) is None:
-        app._wheel_guard = WheelGuard(app)
-        app.installEventFilter(app._wheel_guard)
+def guard_wheel(root: QWidget) -> None:
+    """Guard ``root`` and every spin box / combo box inside it (call again for widgets added later)."""
+    global _GUARD
+    if _GUARD is None:
+        _GUARD = WheelGuard()
+    widgets = [root] if isinstance(root, _GUARDED) else []
+    widgets += root.findChildren(QAbstractSpinBox) + root.findChildren(QComboBox)
+    for widget in widgets:
+        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        widget.installEventFilter(_GUARD)   # installing twice keeps a single filter

@@ -15,13 +15,14 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QSettings, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from searchingtih.core.advisor.readiness import compute_readiness
-from searchingtih.core.cache import ResultCache, fingerprint
+from searchingtih.core.cache import ResultCache
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.gui.pages.compare_page import ComparePage
@@ -39,7 +40,7 @@ from searchingtih.gui.widgets.common import plain_tip
 from searchingtih.gui.widgets.files import copy_text, reveal
 from searchingtih.gui.widgets.nav import NavBar
 from searchingtih.gui.widgets.overlay import AnalysisOverlay
-from searchingtih.gui.widgets.wheel_guard import install_wheel_guard
+from searchingtih.gui.widgets.wheel_guard import guard_wheel
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
 from searchingtih.gui.logs import LOG_FILE
@@ -130,12 +131,13 @@ class MainWindow(QMainWindow):
     language or theme changes."""
 
     def __init__(self, state: AppState | None = None, settings: QSettings | None = None,
-                 analyze_on_start: bool = False, cache: ResultCache | None = None) -> None:
+                 analyze_on_start: bool = False, cache: ResultCache | None = None, prewarm: bool = False) -> None:
         """``settings``: where the session is saved on every change and on close (None = not saved,
         e.g. in tests), so a forced kill or crash loses nothing.
         ``analyze_on_start``: open the selected (restored) dataset once the window is shown — from the
         result cache when its files did not change, else by analysing it.
-        ``cache``: result cache (default: the per-user cache when ``settings`` is given, else none)."""
+        ``cache``: result cache (default: the per-user cache when ``settings`` is given, else none).
+        ``prewarm``: keep an analysis process ready so "Start" begins at once (the desktop application)."""
         super().__init__()
         self.state = state or AppState()
         self.settings = settings
@@ -147,10 +149,9 @@ class MainWindow(QMainWindow):
                 signal.connect(lambda: save_state(settings, self.state))
         app = QApplication.instance()
         if app is not None:
-            install_wheel_guard(app)
             app.styleHints().colorSchemeChanged.connect(self._on_system_scheme)
         set_reduced_motion(self.state.reduce_motion)
-        self.runner = AnalysisRunner()
+        self.runner = AnalysisRunner(prewarm=prewarm)
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
@@ -171,7 +172,6 @@ class MainWindow(QMainWindow):
         self._backgrounded = False                 # the running analysis continues without the overlay
         self._running_entry: DatasetEntry | None = None
         self._running_label: QLabel | None = None
-        self._run_fingerprint: str | None = None    # dataset files as they were when the analysis started
         self._shortcuts()
         self._apply_theme()
         if analyze_on_start and self.state.current_entry() is not None:
@@ -182,15 +182,31 @@ class MainWindow(QMainWindow):
         return self.translator.t(key, **params)
 
     def _apply_theme(self) -> None:
-        """Apply the chosen theme to the whole application and rebuild the widgets with its colors."""
+        """Apply the chosen theme to the whole application and rebuild the widgets with its colors.
+
+        The old widgets are deleted at once, so this must never run from a signal of a widget inside
+        the central widget (the settings dialog and the OS colour scheme trigger it).
+        """
         palette = resolve(self.state.theme)
         if getattr(self, "palette_", None) == palette:
             return                 # e.g. dark → system on a dark OS: same colors, no rebuild
         self.palette_ = palette
         app = QApplication.instance()
         if app is not None:
+            # The old widgets are replaced anyway: delete them first, so the new style sheet is not
+            # applied to hundreds of widgets about to disappear (that alone took most of a second).
+            self._shutdown_pages()       # before the deletion (_build calls it again: then a no-op)
+            old = self.takeCentralWidget()
+            if old is not None:
+                shiboken6.delete(old)
             app.setStyleSheet(stylesheet(self.palette_))
         self._build()
+
+    def _shutdown_pages(self) -> None:
+        """End the background work of the current pages (before they are deleted)."""
+        previous, self.validation_page = getattr(self, "validation_page", None), None
+        if previous is not None:
+            previous.predictions.task.shutdown()   # its thread must end before the old page is deleted
 
     def _on_system_scheme(self, *_: object) -> None:
         if self.state.theme == "system" and resolve("system") != self.palette_:
@@ -210,9 +226,7 @@ class MainWindow(QMainWindow):
             shortcut.activated.connect(lambda i=index: self._go(i))
 
     def _build(self) -> None:
-        previous = getattr(self, "validation_page", None)
-        if previous is not None:
-            previous.predictions.task.shutdown()   # its thread must end before the old page is deleted
+        self._shutdown_pages()
         self.translator = Translator(self.state.language)
         self.setWindowTitle(f"Searchingtih — {self.t('app.tagline')}")
         root = QWidget()
@@ -259,6 +273,7 @@ class MainWindow(QMainWindow):
         body.addLayout(column, 1)
         outer.addLayout(body, 1)
         outer.addWidget(self._status_bar())
+        guard_wheel(root)
         self.setCentralWidget(root)
         self.overlay = AnalysisOverlay(root, self.palette_, self.t("gui.status.cancel"),
                                        lambda value: self.t("gui.status.percent", value=value),
@@ -313,7 +328,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.top_progress, 0, Qt.AlignmentFlag.AlignVCenter)
         for key, slot, shortcut in (("gui.top.load", self.load_dataset, "load"),
                                     ("gui.top.report", self._top_report, "report"),
-                                    ("gui.top.settings", self.open_settings, "settings")):
+                                    ("gui.top.settings", self._open_settings_later, "settings")):
             button = QPushButton(self.t(key))
             button.setToolTip(SHORTCUTS[shortcut])
             button.clicked.connect(slot)
@@ -631,13 +646,8 @@ class MainWindow(QMainWindow):
             self._status("gui.status.background", name=entry.name)
         else:
             self.overlay.show_running(self.t("gui.overlay.running", name=entry.name))
-        self._run_fingerprint = None
-        if self.cache is not None:
-            try:      # taken before the analysis: a label edited meanwhile makes the stored result stale
-                self._run_fingerprint = fingerprint(entry.path, self.state.config)
-            except OSError:
-                logging.getLogger(__name__).warning("Dataset fingerprint failed; the result will not be cached")
-        self.runner.start(entry.path, self.state.config)
+        # The analysis process also stores the result in the cache (off the UI thread).
+        self.runner.start(entry.path, self.state.config, cache_dir=self.cache.directory if self.cache else None)
         self._go(NAV_INDEX["results"])     # results appear there when the analysis finishes
 
     def _to_background(self) -> None:
@@ -684,9 +694,6 @@ class MainWindow(QMainWindow):
         message = ("gui.status.finished", {"count": len(result.recommendations), "errors": result.n_errors})
         self._status(message[0], **message[1])
         self._set_running(False)
-        if self.cache is not None and self._run_fingerprint is not None:
-            stamp = self._run_fingerprint
-            QTimer.singleShot(0, lambda: self._store(result, stamp))   # after the results are on screen
         self._show_banner(("gui.banner.finished", {"name": entry.name, "count": len(result.recommendations),
                                                    "errors": result.n_errors,
                                                    "score": int(round(entry.summary["score"]))}))
@@ -696,12 +703,6 @@ class MainWindow(QMainWindow):
         if not self.isActiveWindow():
             QApplication.alert(self)               # taskbar flash: the user may be in another window
         self.state.notify_entry_changed()
-
-    def _store(self, result: AnalysisResult, stamp: str) -> None:
-        try:
-            self.cache.store(result, fingerprint_value=stamp)
-        except Exception:  # noqa: BLE001 - a cache must never break an analysis
-            logging.getLogger(__name__).exception("Result cache could not be written")
 
     def _on_failed(self, key: str, params: dict) -> None:
         entry = self._running_entry
@@ -789,13 +790,26 @@ class MainWindow(QMainWindow):
                 entry.result, p, dataset_roots=[d.path for d in self.state.datasets])):
             self._status("gui.status.export_written", path=str(target / f"{entry.name}_csv"))
 
+    def _open_settings_later(self) -> None:
+        """Top-bar button: open the dialog after the click, since a theme change deletes the button."""
+        QTimer.singleShot(0, self, self.open_settings)
+
     def open_settings(self) -> None:
+        """Open the settings dialog; each change is applied as soon as it is made."""
         dialog = SettingsDialog(self.state.language, self.t, self, theme=self.state.theme, palette=self.palette_,
                                 reduce_motion=self.state.reduce_motion, show_overlay=self.state.show_overlay)
-        if dialog.exec():
+
+        def apply() -> None:
+            look = (self.state.language, self.palette_)
             self.state.set_prefs(dialog.result_reduce_motion, dialog.result_show_overlay)
             self.state.set_theme(dialog.result_theme)
             self.state.set_language(dialog.result_language)
+            if (self.state.language, self.palette_) != look:
+                dialog.refresh(self.palette_)       # redraw the open dialog in the new language / colors
+
+        dialog.changed.connect(apply)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _top_report(self) -> None:
         """Top-bar report button: the comparison report on the Compare page, else the dataset report."""
@@ -839,7 +853,7 @@ class MainWindow(QMainWindow):
         self.status_text.setAccessibleName(text)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self.runner.shutdown()   # cancel and wait: destroying a running QThread aborts the process
+        self.runner.shutdown()   # cancel and wait (a running QThread must not be destroyed); ends the analysis process
         self.validation_page.predictions.task.shutdown()
         if self.settings is not None:
             save_state(self.settings, self.state)

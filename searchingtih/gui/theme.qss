@@ -37,13 +37,24 @@ QPushButton#segment[position="last"] { border-top-right-radius: 7px; border-bott
 QPushButton#segment:hover { background: @hover_bg@; }
 QPushButton#segment:checked { background: @accent_soft@; border-color: @accent@; color: @accent@; font-weight: 600; }
 
-QFrame#algoCard { background: @field@; border: 1px solid @border@; border-radius: 10px; }
-QFrame#algoCard:hover { border-color: @hover_border@; background: @accent_bg@; }
+QFrame#algoCard { background: @field@; border: 1px solid @card_border@; border-radius: 12px; }
+QFrame#algoCard:hover { border-color: @hover_border@; background: @hover_bg@; }
 QFrame#algoCard[selected="true"] { border: 1px solid @accent@; background: @accent_bg@; }
-QFrame#algoCard[available="false"] { border-style: dashed; }
+QFrame#algoCard[available="false"] { border: 1px dashed @card_border@; background: @page@; }
+QCheckBox#algoName { font-size: 14px; color: @text_soft@; spacing: 10px; background: transparent; }
+QFrame#algoCard[selected="true"] QCheckBox#algoName { color: @text_strong@; }
+QCheckBox#algoName:disabled { color: @disabled@; }
+QLabel#algoDesc { color: @muted@; font-size: 12px; background: transparent; }
+QLabel#algoFooter { color: @muted@; font-size: 11px; background: transparent; padding-top: 6px;
+    border-top: 1px solid @panel_border@; }
+QFrame#algoCard[selected="true"] QLabel#algoFooter { color: @accent@; border-top-color: @hover_border@; }
+QFrame#algoCard[available="false"] QLabel#algoDesc { color: @disabled@; }
+QFrame#algoCard[available="false"] QLabel#algoFooter { color: @warning@; }
 QCheckBox { spacing: 8px; font-weight: 600; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid @indicator@; border-radius: 3px; background: @field@; }
-QCheckBox::indicator:checked { background: @accent@; border-color: @accent@; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid @indicator@; border-radius: 4px; background: @field@; }
+QCheckBox::indicator:hover { border-color: @accent@; }
+QCheckBox::indicator:checked { background: @accent@; border-color: @accent@; image: url("@ASSETS@/check@arrow@.png"); }
+QCheckBox::indicator:disabled { background: @panel_border@; border-color: @panel_border@; }
 QListWidget::indicator { width: 14px; height: 14px; border: 1px solid @indicator@; border-radius: 3px; background: @field@; }
 QListWidget::indicator:checked { background: @accent@; border-color: @accent@; }
 QListWidget::item:disabled { color: @disabled@; }

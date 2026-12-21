@@ -17,7 +17,10 @@ Translate = Callable[..., str]
 
 
 class AlgorithmCard(QFrame):
-    """Checkable card: name, short category line, one-sentence description as tooltip."""
+    """Checkable card: name, one-sentence "when it helps" description and what its findings count.
+
+    A click anywhere on the card toggles it (when its package is installed) and shows its parameters.
+    """
 
     toggled = Signal(str, bool)
     focused = Signal(str)
@@ -30,19 +33,25 @@ class AlgorithmCard(QFrame):
         available = is_available(algorithm)
         self.setProperty("available", "true" if available else "false")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
         self.check = QCheckBox(t(f"algo.{algorithm.id}.name"))
+        self.check.setObjectName("algoName")
         self.check.setChecked(checked and available)
         self.check.setEnabled(available)
         self.check.toggled.connect(self._on_toggle)
-        # The one-sentence "when it helps" description is shown on the card itself.
-        description = QLabel(t(f"algo.{algorithm.id}.desc") if available
-                             else t("gui.algo.not_installed", package=algorithm.pip_name or algorithm.requires))
-        description.setObjectName("muted")
+        description = QLabel(t(f"algo.{algorithm.id}.desc"))
+        description.setObjectName("algoDesc")
         description.setWordWrap(True)
+        description.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # What one finding of this algorithm is (shown on the card: a tooltip would cover the next card).
+        footer = QLabel(t("gui.algo.finding_line", finding=t(f"algo.{algorithm.id}.finding")) if available
+                        else t("gui.algo.not_installed", package=algorithm.pip_name or algorithm.requires))
+        footer.setObjectName("algoFooter")
+        footer.setWordWrap(True)
         layout.addWidget(self.check)
-        layout.addWidget(description)
-        self.setToolTip(t("gui.algo.finding_tip", finding=t(f"algo.{algorithm.id}.finding")))
+        layout.addWidget(description, 1)
+        layout.addWidget(footer)
         self._sync()
 
     def _on_toggle(self, checked: bool) -> None:
@@ -56,8 +65,11 @@ class AlgorithmCard(QFrame):
         self.style().polish(self)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self.focused.emit(self.algorithm_id)
         super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self.check.isEnabled():
+            self.check.toggle()                  # emits toggled and focused
+        else:
+            self.focused.emit(self.algorithm_id)
 
 
 def _editor(spec: ParamSpec, value: Any) -> QWidget:

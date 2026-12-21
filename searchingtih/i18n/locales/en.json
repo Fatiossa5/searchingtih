@@ -525,7 +525,7 @@
   "gui.status.cannot_remove_running": "The dataset being analyzed cannot be removed; cancel first.",
   "gui.datasets.source_inferred": "inferred from labels",
   "gui.dashboard.width_height_both": "Enter both width and height for the resolution; a single value is ignored.",
-  "gui.algo.finding_tip": "Finding count means: {finding}",
+  "gui.algo.finding_line": "Finding: {finding}",
   "gui.status.stage_running": "{stage}…",
   "finding.unknown_class_id": "Unknown class id",
   "finding.coord_out_of_range": "Center outside 0–1",

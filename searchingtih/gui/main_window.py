@@ -34,6 +34,7 @@ from searchingtih.gui.pages.basic_page import BasicPage
 from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState, DatasetEntry
+from searchingtih.gui import titlebar
 from searchingtih.gui.theme import resolve, stylesheet
 from searchingtih.gui.widgets.animation import fade_in, set_reduced_motion
 from searchingtih.gui.widgets.common import plain_tip
@@ -200,6 +201,8 @@ class MainWindow(QMainWindow):
             if old is not None:
                 shiboken6.delete(old)
             app.setStyleSheet(stylesheet(self.palette_))
+            titlebar.follow(self.palette_)
+            titlebar.paint_widget(self, self.palette_)
         self._build()
 
     def _shutdown_pages(self) -> None:

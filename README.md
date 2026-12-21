@@ -211,6 +211,9 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   sürdür** düğmesiyle (ya da Ayarlar'da animasyon kapatılarak) pencere kullanılmaya devam edilir; ilerleme
   üst çubukta ve geçmiş satırında görünür. Analiz bitince kapatılana kadar duran bir bilgi şeridi
   ("Sonuçları göster") çıkar; pencere arkadaysa görev çubuğunda uyarı verilir. `Esc` analizi iptal eder.
+- **Algoritma seçimi:** her algoritma bir karttır; kartın herhangi bir yerine tıklamak onu seçer ya da
+  seçimi kaldırır ve parametrelerini gösterir. Kartta ne zaman işe yaradığı ve bir bulgusunun ne anlama geldiği
+  yazar; paketi kurulu olmayan algoritmada kurulum komutu gösterilir.
 - **Tablolar:** bulgu tablolarında sağ tık ile **Satırı kopyala**, **Dosya yolunu kopyala**, **Klasörde göster**.
   Doğrulama sayfasında dosya adı/açıklamada arama, bulgu kodu, önem düzeyi ve split filtreleri bulunur;
   filtrelenmiş satırların tamamı CSV olarak ya da dosya listesi (`.txt`, satır başına bir dosya) olarak
@@ -222,6 +225,7 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   **Algoritmalar** sayfasında tek yerdedir. Ayarlar penceresi (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
   tema (koyu / açık / sistem), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
   arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
+  Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır.
 
 Klavye kısayolları:
 

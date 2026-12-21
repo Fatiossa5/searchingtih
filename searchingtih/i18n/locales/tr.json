@@ -525,7 +525,7 @@
   "gui.status.cannot_remove_running": "Analizi süren veri seti kaldırılamaz; önce iptal edin.",
   "gui.datasets.source_inferred": "etiketlerden üretildi",
   "gui.dashboard.width_height_both": "Çözünürlük için genişlik ve yüksekliğin ikisini de girin; tek değer yok sayılır.",
-  "gui.algo.finding_tip": "Bulgu sayısının anlamı: {finding}",
+  "gui.algo.finding_line": "Bulgu: {finding}",
   "gui.status.stage_running": "{stage}…",
   "finding.unknown_class_id": "Tanımsız sınıf ID'si",
   "finding.coord_out_of_range": "Merkez 0–1 dışında",

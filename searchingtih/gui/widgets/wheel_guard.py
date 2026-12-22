@@ -1,9 +1,9 @@
-"""Mouse-wheel guard: scrolling a page never changes an unfocused spin box or combo box."""
+"""Mouse-wheel guard: scrolling a page never changes an unfocused spin box or combo box, nor a tab."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QTabBar, QWidget
 
 _GUARDED = (QAbstractSpinBox, QComboBox)
 
@@ -14,12 +14,14 @@ class WheelGuard(QObject):
 
     A wheel event over an unfocused spin box / combo box is not given to it; it scrolls the
     enclosing scroll area instead. Guarded widgets get ``Qt.StrongFocus`` so the wheel cannot focus
-    them either: click (or Tab) first, then the wheel changes the value as usual.
+    them either: click (or Tab) first, then the wheel changes the value as usual. Tab bars never take
+    the wheel: tabs are clicked, and a page scrolling past must not switch them.
     """
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt API
-        if event.type() == QEvent.Type.Wheel and isinstance(obj, _GUARDED) and not obj.hasFocus():
-            area = _scroll_area(obj)
+        if event.type() == QEvent.Type.Wheel and (
+                isinstance(obj, QTabBar) or isinstance(obj, _GUARDED) and not obj.hasFocus()):
+            area = enclosing_scroll_area(obj)
             if area is not None:
                 QApplication.sendEvent(area.verticalScrollBar(), event)
             return True      # consumed: the value never changes
@@ -29,7 +31,8 @@ class WheelGuard(QObject):
 _GUARD: WheelGuard | None = None
 
 
-def _scroll_area(widget: QWidget) -> QScrollArea | None:
+def enclosing_scroll_area(widget: QWidget) -> QScrollArea | None:
+    """The page ``widget`` scrolls with."""
     parent = widget.parentWidget()
     while parent is not None and not isinstance(parent, QScrollArea):
         parent = parent.parentWidget()
@@ -46,3 +49,5 @@ def guard_wheel(root: QWidget) -> None:
     for widget in widgets:
         widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         widget.installEventFilter(_GUARD)   # installing twice keeps a single filter
+    for bar in root.findChildren(QTabBar):
+        bar.installEventFilter(_GUARD)

@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from markupsafe import Markup
 
 from searchingtih import __version__
 from searchingtih.core.compare import ComparisonResult
 from searchingtih.i18n import Translator
 from searchingtih.report import charts
-from searchingtih.report.render import MAX_ROWS, environment, fmt_cell, fmt_p, svg_markup, write_atomic
-from searchingtih.report.theme import LIGHT
+from searchingtih.report.render import MAX_ROWS, chart_markup, environment, fmt_cell, fmt_p, friendly_time, write_atomic
+from searchingtih.report.theme import theme_css
 
 Translate = Callable[..., str]
 
@@ -74,10 +75,10 @@ def render_compare_html(result: ComparisonResult, language: str = "tr") -> str:
     keys = [d.key for d in result.datasets]
     tables = {name: _html_table(*spec) for name, spec in comparison_tables(result, t).items()}
     return environment().get_template("compare.html.j2").render(
-        t=t, lang=tr.language, theme=LIGHT, version=__version__,
-        created=datetime.now(timezone.utc).isoformat(timespec="seconds"), **tables,
-        share_chart=svg_markup(charts.dataset_class_share(result.class_share, t)),
-        divergence_chart=svg_markup(charts.divergence_matrix(result.divergence, keys, t)) if len(keys) > 2 else None,
+        t=t, lang=tr.language, theme_css=Markup(theme_css()), version=__version__,
+        created=friendly_time(datetime.now(timezone.utc).isoformat()), **tables,
+        share_chart=chart_markup(charts.dataset_class_share, result.class_share, t),
+        divergence_chart=chart_markup(charts.divergence_matrix, result.divergence, keys, t) if len(keys) > 2 else None,
         issues=[t(i.message_key, **i.params) for i in result.issues],
         resolution_assumed=any(d.resolution_assumed for d in result.datasets),
     )

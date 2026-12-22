@@ -130,6 +130,17 @@ class PredictionPanel(QWidget):
         self.summary.setText("" if entry is not None and entry.result is not None else self.t("gui.predictions.need_result"))
         self._fill()
 
+    def outcome(self) -> tuple[PredictionCheckResult | None, Path | None, bool]:
+        """The shown check, its folder and whether a check is running, for :meth:`restore` after a rebuild."""
+        return self.check, self.folder, self.task.busy
+
+    def restore(self, outcome: tuple[PredictionCheckResult | None, Path | None, bool]) -> None:
+        check, self.folder, running = outcome
+        if check is not None:
+            self._show_check(check)
+        if running and self.folder is not None:
+            self.start(self.folder)               # the rebuild ended it: once more
+
     def _choose(self) -> None:
         entry = self.state.current_entry()
         if entry is None or entry.result is None:
@@ -296,6 +307,14 @@ class SplitPanel(QWidget):
         self.summary.setText("" if ready else self.t("gui.predictions.need_result"))
         self.sizes.fill([], [])
         self.classes.fill([], [])
+
+    def restore(self, suggestion: SplitSuggestion | None) -> None:
+        """Show an earlier suggestion for the selected dataset again (after a rebuild)."""
+        entry = self.state.current_entry()
+        if suggestion is not None and entry is not None and entry.result is not None:
+            self.suggestion = suggestion
+            self._show(entry.result, suggestion)
+            self.save_button.setEnabled(True)
 
     def suggest(self) -> SplitSuggestion | None:
         """Compute the suggestion for the selected dataset with the chosen shares."""

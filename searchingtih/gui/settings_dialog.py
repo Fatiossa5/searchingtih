@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from searchingtih.gui.theme import DARK_UI, DEFAULT_THEME, THEMES, UiPalette
 from searchingtih.gui.widgets.nav import ToggleSwitch
+from searchingtih.gui.widgets.theme_switch import ThemeSwitch
 from searchingtih.i18n import SUPPORTED_LANGUAGES
 
 Translate = Callable[..., str]
@@ -76,15 +77,15 @@ class SettingsDialog(QDialog):
         focus = self._focused_control()
         self._populate()
         if focus is not None:                   # keyboard users keep their place
-            getattr(self, focus[0]).group.button(focus[1]).setFocus()
+            button = getattr(self, focus).group.checkedButton()
+            button.setFocus()                   # and again later: after an arrow key Qt focuses the old one
+            QTimer.singleShot(0, button, button.setFocus)
 
-    def _focused_control(self) -> tuple[str, int] | None:
-        """``(segment attribute, button id)`` of the focused theme/language button, if any."""
+    def _focused_control(self) -> str | None:
+        """Attribute name of the theme/language control that has the focus, if any."""
         for name in ("theme", "language"):
-            group = getattr(self, name).group
-            for button in group.buttons():
-                if button.hasFocus():
-                    return name, group.id(button)
+            if any(button.hasFocus() for button in getattr(self, name).group.buttons()):
+                return name
         return None
 
     def _populate(self) -> None:
@@ -104,7 +105,7 @@ class SettingsDialog(QDialog):
         heading.setObjectName("settingsHeading")
         layout.addWidget(heading)
 
-        self.theme = Segmented([(name, t(f"gui.theme.{name}")) for name in THEMES], self.result_theme)
+        self.theme = ThemeSwitch(self.palette, {name: t(f"gui.theme.{name}") for name in THEMES}, self.result_theme)
         self.language = Segmented([(lang, t(f"gui.language.{lang}")) for lang in SUPPORTED_LANGUAGES],
                                   self.result_language)
         layout.addLayout(self._group(t("gui.settings.group.appearance"), [
@@ -135,7 +136,7 @@ class SettingsDialog(QDialog):
         footer.addWidget(close)
         layout.addLayout(footer)
 
-        self.theme.group.idClicked.connect(self._on_edit)
+        self.theme.chosen.connect(self._on_edit)
         self.language.group.idClicked.connect(self._on_edit)
         self.reduce_motion.toggled.connect(self._on_edit)
         self.show_overlay.toggled.connect(self._on_edit)

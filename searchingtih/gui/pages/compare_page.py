@@ -8,7 +8,7 @@ from collections.abc import Callable
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QTabWidget,
-                               QTextBrowser, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
 from searchingtih.core.compare import ComparisonResult, DatasetSummary, compare, parse_aliases
 from searchingtih.core.errors import SearchingtihError
@@ -17,7 +17,7 @@ from searchingtih.gui.logs import LOG_FILE
 from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui.theme import chart_theme, resolve
 from searchingtih.gui.widgets.animation import animate_tabs
-from searchingtih.gui.widgets.common import ChartView, DataTable, panel
+from searchingtih.gui.widgets.common import ChartView, DataTable, FlowText, panel
 from searchingtih.report import charts
 from searchingtih.report.compare_render import comparison_tables
 
@@ -90,7 +90,7 @@ class ComparePage(QWidget):
         animate_tabs(self.tabs)
         self.overview, self.class_map, self.share, self.divergence, self.size = (DataTable() for _ in range(5))
         self.share_chart, self.divergence_chart = ChartView(), ChartView()
-        self.issues = QTextBrowser()
+        self.issues = FlowText()
         share_tab, divergence_tab = QWidget(), QWidget()
         share_layout, divergence_layout = QHBoxLayout(share_tab), QHBoxLayout(divergence_tab)
         share_layout.addWidget(self.share_chart, 3)
@@ -116,6 +116,19 @@ class ComparePage(QWidget):
         path = item.data(_PATH_ROLE)
         if item.flags() & Qt.ItemFlag.ItemIsEnabled:
             (self._unchecked.discard if item.checkState() == Qt.CheckState.Checked else self._unchecked.add)(path)
+
+    def view(self) -> tuple[set[str], ComparisonResult | None, bool]:
+        """Unticked paths, the shown comparison and whether it is outdated, for :meth:`restore`."""
+        return set(self._unchecked), self.result, not self.stale.isHidden()
+
+    def restore(self, view: tuple[set[str], ComparisonResult | None, bool]) -> None:
+        """Show the same again after a rebuild."""
+        self._unchecked, result, outdated = view
+        self._fill_selection()
+        if result is not self.result:
+            self.result = result
+            self._show()
+        self.stale.setVisible(outdated)
 
     def _fill_selection(self) -> None:
         self.selection.blockSignals(True)

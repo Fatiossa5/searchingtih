@@ -1,0 +1,21 @@
+<script>
+(function(){
+  var root=document.documentElement,sw=document.getElementById("tsw"),mq=matchMedia("(prefers-color-scheme:dark)"),theme="auto";
+  try{theme=localStorage.getItem("theme")||"auto"}catch(e){}
+  if(["light","dark","auto"].indexOf(theme)<0)theme="auto";
+  function eff(){return theme=="auto"?(mq.matches?"dark":"light"):theme}
+  function paint(){root.dataset.theme=eff();sw.style.setProperty("--i",["light","dark","auto"].indexOf(theme));
+    sw.querySelectorAll("button").forEach(function(b){var on=b.dataset.t==theme;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)})}
+  function setTheme(t,btn){theme=t;try{localStorage.setItem("theme",t)}catch(e){}
+    btn.classList.remove("pop");void btn.offsetWidth;btn.classList.add("pop");
+    if(document.startViewTransition&&!matchMedia("(prefers-reduced-motion:reduce)").matches)document.startViewTransition(paint);
+    else{root.classList.add("tt");paint();setTimeout(function(){root.classList.remove("tt")},600)}}
+  mq.addEventListener("change",function(){if(theme=="auto")paint()});
+  sw.addEventListener("click",function(e){var b=e.target.closest("button");if(b)setTheme(b.dataset.t,b)});
+  // On paper: light colors and every section open; afterwards everything as before.
+  var closed=[];
+  addEventListener("beforeprint",function(){root.dataset.theme="light";closed=[].slice.call(document.querySelectorAll("details:not([open])"));closed.forEach(function(d){d.open=true})});
+  addEventListener("afterprint",function(){paint();closed.forEach(function(d){d.open=false})});
+  paint();
+})();
+</script>

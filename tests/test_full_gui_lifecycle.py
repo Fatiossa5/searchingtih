@@ -456,7 +456,7 @@ def test_open_settings_applies_theme_language_and_prefs(app, make_window, fake, 
 
     class Clicking(SettingsDialog):
         def exec(self) -> int:
-            self.theme.group.button(1).click()        # light
+            self.theme.group.button(0).click()        # light
             self.language.group.button(1).click()     # en
             self.reduce_motion.click()
             return 1
@@ -481,7 +481,7 @@ def test_settings_apply_while_the_dialog_is_open(app, make_window, fake, monkeyp
 
     class Live(SettingsDialog):
         def exec(self) -> int:
-            self.theme.group.button(1).click()        # light
+            self.theme.group.button(0).click()        # light
             seen.append((window.state.theme, window.palette_ == LIGHT_UI, LIGHT_UI.page in app.styleSheet()))
             self.language.group.button(1).click()     # en
             seen.append((window.state.language, self.windowTitle(), self.theme.value()))

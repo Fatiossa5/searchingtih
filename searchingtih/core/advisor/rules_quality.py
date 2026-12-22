@@ -74,7 +74,7 @@ def unused_classes(ctx: AdvisorContext) -> list[Recommendation]:
     if not names:
         return []
     return [Recommendation("unused_classes", "data_quality", Severity.WARNING,
-                           {"count": len(names), "classes": ", ".join(names)})]
+                           {"count": len(names), "classes": ", ".join(names), "names": names})]
 
 
 @rule("orphan_labels")
@@ -118,9 +118,12 @@ def leakage(ctx: AdvisorContext) -> list[Recommendation]:
                                    files, total))
     within = result.leakage.within_split
     for row in within[(within["level"] == "exact") & (within["duplicates"] > 0)].itertuples():
+        inside = groups[(groups["level"] == "exact") & (groups["split"] == row.split)]
+        copies = inside[inside.duplicated("group_id", keep=False)].sort_values("group_id", kind="stable")
+        files, total = truncated(copies["file"].astype(str).tolist(), limit)
         recs.append(Recommendation("remove_duplicate_images", "leakage", Severity.WARNING,
                                    {"split": row.split, "count": int(row.duplicates),
-                                    "percent": float(row.duplicates_pct)}))
+                                    "percent": float(row.duplicates_pct)}, files, total))
     return recs
 
 

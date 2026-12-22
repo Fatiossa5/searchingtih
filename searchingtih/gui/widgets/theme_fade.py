@@ -2,23 +2,27 @@
 
 Before the change every window is covered by a picture of itself. The rebuild happens unseen below
 it, then all covers fade from the old to the new picture on one clock — title bars included, through
-the ``step`` callback — so no part of the interface changes earlier than another.
+the ``step`` callback — so no part of the interface changes earlier than another. Widgets passed as ``live`` (the
+theme switch) stay visible through the cover, so their own movement is seen during the fade.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QObject, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 from shiboken6 import isValid
 
 from searchingtih.gui.widgets.animation import reduced_motion
 from searchingtih.gui.widgets.common import charts_pending
+from searchingtih.gui.widgets.theme_switch import bezier
 
-#: Duration of the fade (ms).
-FADE_MS = 320
+#: Duration of the fade (ms) and its curve below: the values of docs/ARAYUZ.txt.
+FADE_MS = 550
+#: Corner radius of the opening left for a live widget (px).
+LIVE_RADIUS_PX = 12
 #: Longest wait for the visible charts of the rebuilt page before the fade starts anyway (ms).
 CHARTS_WAIT_MS = 900
 #: Time for the layout of the last chart before the new picture is taken (ms).
@@ -44,10 +48,19 @@ class _Cover(QWidget):
             self.setGeometry(self.parentWidget().rect())
         return False
 
-    def capture(self) -> None:
-        """Take the picture of the rebuilt window (without this cover)."""
+    def capture(self, live: Sequence[QWidget]) -> None:
+        """Take the picture of the rebuilt window (without this cover) and leave openings for ``live``."""
         self.hide()
         self.new: QPixmap | None = self.parentWidget().grab()
+        region = QRegion(self.rect())
+        for widget in live:
+            if isValid(widget) and widget.window() is self.parentWidget().window() and widget.isVisible():
+                path = QPainterPath()
+                # One pixel inside the widget's edge, so nothing of the new background shows around it.
+                area = QRectF(widget.rect()).translated(widget.mapTo(self.parentWidget(), QPoint(0, 0)))
+                path.addRoundedRect(area.adjusted(1, 1, -1, -1), LIVE_RADIUS_PX - 1, LIVE_RADIUS_PX - 1)
+                region -= QRegion(path.toFillPolygon().toPolygon())
+        self.setMask(region)
         self.show()
         self.raise_()
 
@@ -66,12 +79,14 @@ class LookTransition(QObject):
         super().__init__(owner)
         self._covers = [] if reduced_motion() else [_Cover(w) for w in windows if w.isVisible()]
         self._step: Callable[[float], None] = lambda _: None
+        self._live: list[QWidget] = []
+        self._on_fade: Callable[[], None] = lambda: None
         self._waited = QElapsedTimer()
         self._animation = QVariantAnimation(self)
         self._animation.setDuration(FADE_MS)
         self._animation.setStartValue(0.0)
         self._animation.setEndValue(1.0)
-        self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._animation.setEasingCurve(bezier(0.4, 0.0, 0.2, 1.0))
         self._animation.valueChanged.connect(self._on_value)
         self._animation.finished.connect(self.finish)
 
@@ -80,9 +95,14 @@ class LookTransition(QObject):
         """False when nothing is covered (animations off, or no visible window)."""
         return bool(self._covers)
 
-    def start(self, step: Callable[[float], None]) -> None:
-        """Fade to the current look; ``step(progress)`` is called for every frame, last with ``1.0``."""
-        self._step = step
+    def start(self, step: Callable[[float], None], live: Sequence[QWidget] = (),
+              on_fade: Callable[[], None] = lambda: None) -> None:
+        """Fade to the current look.
+
+        ``step(progress)`` is called for every frame, last with ``1.0``; ``on_fade`` once when the fade
+        begins; ``live`` widgets are not covered during the fade.
+        """
+        self._step, self._live, self._on_fade = step, list(live), on_fade
         if not self.active:
             self.finish()
             return
@@ -98,7 +118,9 @@ class LookTransition(QObject):
     def _fade(self) -> None:
         self._covers = [cover for cover in self._covers if isValid(cover)]     # a dialog may have closed
         for cover in self._covers:
-            cover.capture()
+            cover.capture(self._live)
+        self._step(0.0)
+        self._on_fade()
         self._animation.start()
 
     def _on_value(self, value: float) -> None:

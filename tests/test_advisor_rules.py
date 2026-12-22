@@ -217,7 +217,7 @@ def test_unused_classes_listed(make_dataset: MakeDataset) -> None:
     result = analyse(make_dataset, ["a", "b", "c", "d"], {"train": train})
     [rec] = recs(result, "unused_classes")
     assert rec.severity is Severity.WARNING
-    assert rec.params == {"count": 2, "classes": "c, d"}
+    assert rec.params == {"count": 2, "classes": "c, d", "names": ["c", "d"]}
 
 
 def test_unused_classes_absent_when_all_used(plain) -> None:

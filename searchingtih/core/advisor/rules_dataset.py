@@ -68,8 +68,17 @@ def small_objects(ctx: AdvisorContext) -> list[Recommendation]:
         recs.append(Recommendation("many_small_objects", "size", Severity.WARNING,
                                    {**common, "percent": float(overall["small_pct"])}))
     if overall["n"] and overall["tiny_pct"] >= rules["tiny_pct_warn"]:
+        boxes = ctx.result.dataset.boxes[ctx.result.validation.valid_mask]
+        # The same expression as in geometry._size_buckets, so boxes exactly at the limit count the same.
+        short_side = np.minimum(boxes["width"] * geometry.image_width, boxes["height"] * geometry.image_height) * (
+            geometry.train_width / geometry.image_width)
+        ids = boxes.loc[short_side < ctx.result.config.geometry.tiny_side_px, "file_id"].unique()
+        table = ctx.result.dataset.files
+        files, total = truncated(table.loc[table["file_id"].isin(ids), "file"].astype(str).tolist(),
+                                 ctx.rules["data_quality"]["max_listed_files"])
         recs.append(Recommendation("tiny_boxes", "size", Severity.WARNING,
-                                   {**common, "percent": float(overall["tiny_pct"]), "count": int(overall["tiny"])}))
+                                   {**common, "percent": float(overall["tiny_pct"]), "count": int(overall["tiny"])},
+                                   files, total))
     return recs
 
 

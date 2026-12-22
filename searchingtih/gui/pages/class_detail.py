@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from searchingtih.core.models import TOTAL
 from searchingtih.gui.pages.other_pages import MAX_TABLE_ROWS, _split_name
@@ -49,12 +49,23 @@ class ClassDetailDialog(QDialog):
         layout.addWidget(heading)
         grid = QGridLayout()
         grid.setSpacing(12)
+        grid.setColumnStretch(0, 2)
+        grid.setColumnStretch(1, 3)              # the size table has twice the columns
         grid.addWidget(self._counts(result, class_id), 0, 0)
         grid.addWidget(self._sizes(result, class_id), 0, 1)
         grid.addWidget(self._heatmap(result, class_id, palette), 1, 0)
         grid.addWidget(self._places(result, class_id), 1, 1)
-        layout.addLayout(grid)
-        layout.addWidget(self._findings(result, class_id, root), 1)
+        body = QWidget()
+        body.setObjectName("page")
+        contents = QVBoxLayout(body)
+        contents.setContentsMargins(0, 0, 0, 0)
+        contents.setSpacing(12)
+        contents.addLayout(grid)
+        contents.addWidget(self._findings(result, class_id, root), 1)
+        area = QScrollArea()                     # on a low screen the contents scroll, "Close" stays in view
+        area.setWidgetResizable(True)
+        area.setWidget(body)
+        layout.addWidget(area, 1)
         footer = QHBoxLayout()
         footer.addStretch(1)
         close = QPushButton(t("gui.common.close"))
@@ -75,6 +86,7 @@ class ClassDetailDialog(QDialog):
                 name = t("gui.basic.total") if split == TOTAL else _split_name(t, split)
                 rows.append([name, int(images.at[class_id, split]), int(boxes.at[class_id, split])])
         table.fill([t("report.col.split"), t("report.col.images"), t("report.col.objects")], rows)
+        table.show_all_rows()
         inner.addWidget(table)
         return frame
 
@@ -92,6 +104,7 @@ class ClassDetailDialog(QDialog):
                                                               ("mean", "median", "p5", "p95", "max"))])
         table.fill([t("report.col.metric"), t("report.col.mean"), t("report.col.median"), t("report.col.p5"),
                     t("report.col.p95"), t("report.col.max")], rows)
+        table.show_all_rows()
         inner.addWidget(table)
         if class_id in geometry.train_size_buckets.index:
             bucket = geometry.train_size_buckets.loc[class_id]

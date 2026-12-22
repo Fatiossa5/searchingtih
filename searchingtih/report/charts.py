@@ -50,11 +50,48 @@ def _new_figure(theme: ChartTheme, figsize: tuple[float, float]) -> Figure:
     return Figure(figsize=figsize, dpi=100, facecolor=theme.surface, layout="constrained")
 
 
-def _sequential(theme: ChartTheme) -> Any:
-    """The theme's sequential color map (heat maps)."""
-    from matplotlib.colors import LinearSegmentedColormap  # noqa: PLC0415 - loaded with the first chart
+def _cells(ax, values: np.ndarray, theme: ChartTheme, extent: tuple[float, float, float, float],
+           vmin: float | None = None, vmax: float | None = None) -> Any:
+    """Draw a heat map as one shape per color step (NaN cells stay empty); returns the mappable for a color bar.
 
-    return LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    Unlike an embedded picture, every cell keeps an exact theme color, so a report can switch themes.
+    ``extent``: left, right, bottom, top of the grid (row 0 at the top).
+    """
+    from matplotlib.cm import ScalarMappable  # noqa: PLC0415 - loaded with the first chart
+    from matplotlib.colors import ListedColormap, Normalize  # noqa: PLC0415
+    from matplotlib.patches import PathPatch  # noqa: PLC0415
+    from matplotlib.path import Path  # noqa: PLC0415
+
+    finite = values[np.isfinite(values)]
+    low = float(finite.min()) if vmin is None and finite.size else (vmin or 0.0)
+    high = float(finite.max()) if vmax is None and finite.size else (vmax or 0.0)
+    steps = len(theme.sequential)
+    span = high - low if high > low else 1.0
+    level = np.where(np.isfinite(values), np.clip((np.nan_to_num(values) - low) / span * steps, 0, steps - 1), -1).astype(int)
+    left, right, bottom, top = extent
+    width, height = (right - left) / values.shape[1], (bottom - top) / values.shape[0]
+    square = np.array([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)], dtype=float) * (width, height)
+    codes = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY]
+    for step, color in enumerate(theme.sequential):
+        rows, columns = np.nonzero(level == step)
+        if rows.size:
+            corners = np.column_stack([left + columns * width, top + rows * height])
+            path = Path((corners[:, None, :] + square[None]).reshape(-1, 2), codes * rows.size)
+            ax.add_patch(PathPatch(path, facecolor=color, edgecolor=color, linewidth=0.3))
+    ax.set_xlim(left, right)
+    ax.set_ylim(bottom, top)
+    ax.set_aspect("equal")
+    ax.grid(False)
+    return ScalarMappable(Normalize(low, low + span), ListedColormap(list(theme.sequential)))
+
+
+def _color_bar(fig: Figure, ax, mappable: Any, text: str, theme: ChartTheme) -> None:
+    """The scale beside a heat map."""
+    bar = fig.colorbar(mappable, ax=ax, fraction=0.046, pad=0.04)
+    bar.ax.set_facecolor(theme.surface)
+    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
+    bar.outline.set_edgecolor(theme.axis)
+    bar.set_label(text, color=theme.ink_secondary, fontsize=8.5)
 
 
 def _plain_log_axis(axis) -> None:
@@ -73,7 +110,7 @@ def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_color(theme.axis)
-    ax.tick_params(colors=theme.ink_secondary, labelsize=8.5, length=0)
+    ax.tick_params(which="both", colors=theme.ink_secondary, labelsize=8.5, length=0)
     ax.grid(True, color=theme.grid, linewidth=0.6)
     ax.set_axisbelow(True)
     ax.xaxis.label.set_color(theme.ink_secondary)
@@ -220,16 +257,13 @@ def center_heatmap(heatmap: np.ndarray, t: Translate, theme: ChartTheme = LIGHT,
     """Box-center density on the image plane (row 0 = image top)."""
     fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = _sequential(theme)
-    image = ax.imshow(heatmap, cmap=cmap, extent=(0, 1, 1, 0), interpolation="nearest", aspect="equal")
+    ax.set_facecolor(theme.surface)
+    image = _cells(ax, np.asarray(heatmap, dtype=float), theme, (0.0, 1.0, 1.0, 0.0))
     ax.set_xticks([0, 0.5, 1]), ax.set_yticks([0, 0.5, 1])
     ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
     for spine in ax.spines.values():
         spine.set_color(theme.axis)
-    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
-    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
-    bar.outline.set_edgecolor(theme.axis)
-    bar.set_label(t("report.axis.boxes"), color=theme.ink_secondary, fontsize=8.5)
+    _color_bar(fig, ax, image, t("report.axis.boxes"), theme)
     return _finish(fig)
 
 
@@ -293,17 +327,15 @@ def cooccurrence(matrix: pd.DataFrame, names: Sequence[str], t: Translate, theme
     size = max(3.6, 0.32 * len(labels) + 1.8)
     fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = _sequential(theme)
-    image = ax.imshow(sub.to_numpy(), cmap=cmap, interpolation="nearest")
+    ax.set_facecolor(theme.surface)
+    count = len(labels)
+    image = _cells(ax, sub.to_numpy(), theme, (-0.5, count - 0.5, count - 0.5, -0.5))
     ax.set_xticks(range(len(labels)), labels, rotation=60, ha="right", fontsize=7.5, color=theme.ink)
     ax.set_yticks(range(len(labels)), labels, fontsize=7.5, color=theme.ink)
     ax.tick_params(length=0)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
-    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
-    bar.outline.set_edgecolor(theme.axis)
-    bar.set_label(t("report.axis.images"), color=theme.ink_secondary, fontsize=8.5)
+    _color_bar(fig, ax, image, t("report.axis.images"), theme)
     return _finish(fig)
 
 
@@ -376,14 +408,16 @@ def dataset_class_share(share: pd.DataFrame, t: Translate, theme: ChartTheme = L
 def divergence_matrix(divergence: pd.DataFrame, keys: Sequence[str], t: Translate, theme: ChartTheme = LIGHT) -> Figure:
     """Pairwise Jensen-Shannon distance between dataset class distributions (0 = identical)."""
     index = {k: i for i, k in enumerate(keys)}
-    values = np.zeros((len(keys), len(keys)))
+    values = np.full((len(keys), len(keys)), np.nan)          # stays empty where nothing could be compared
+    np.fill_diagonal(values, 0.0)
     for row in divergence.itertuples():
         values[index[row.a], index[row.b]] = values[index[row.b], index[row.a]] = row.js_distance
+    top = max(0.3, float(np.nanmax(values)))
     size = max(3.2, 0.5 * len(keys) + 2.0)
     fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = _sequential(theme)
-    image = ax.imshow(values, cmap=cmap, vmin=0.0, vmax=max(0.3, float(values.max())))
+    ax.set_facecolor(theme.surface)
+    image = _cells(ax, values, theme, (-0.5, len(keys) - 0.5, len(keys) - 0.5, -0.5), 0.0, top)
     labels = [label(k) for k in keys]
     ax.set_xticks(range(len(keys)), labels, rotation=45, ha="right", fontsize=8, color=theme.ink)
     ax.set_yticks(range(len(keys)), labels, fontsize=8, color=theme.ink)
@@ -392,11 +426,8 @@ def divergence_matrix(divergence: pd.DataFrame, keys: Sequence[str], t: Translat
         spine.set_visible(False)
     for i in range(len(keys)):
         for j in range(len(keys)):
-            if i != j:
+            if i != j and np.isfinite(values[i, j]):
                 ax.text(j, i, f"{values[i, j]:.2f}", ha="center", va="center", fontsize=8,
-                        color=theme.surface if values[i, j] > 0.15 else theme.ink)
-    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
-    bar.ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
-    bar.outline.set_edgecolor(theme.axis)
-    bar.set_label(label(t("report.col.js")), color=theme.ink_secondary, fontsize=8.5)
+                        color=theme.surface if values[i, j] > 0.5 * top else theme.ink)
+    _color_bar(fig, ax, image, label(t("report.col.js")), theme)
     return fig

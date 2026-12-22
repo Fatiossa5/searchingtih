@@ -712,7 +712,7 @@ def test_settings_dialog_new_signature_and_results(app, widgets) -> None:
     dialog.reduce_motion.setChecked(False)
     dialog.show_overlay.setChecked(True)
     dialog.language.group.button(dialog.language._values.index("tr")).click()
-    dialog.theme.group.button(dialog.theme._values.index("dark")).click()
+    dialog.theme.group.button(1).click()
     assert len(changes) == 4
     assert (dialog.result_language, dialog.result_theme) == ("tr", "dark")
     assert (dialog.result_reduce_motion, dialog.result_show_overlay) == (False, True)

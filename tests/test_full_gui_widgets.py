@@ -294,7 +294,7 @@ def test_settings_without_changes_keeps_defaults(app, widgets) -> None:
     dialog = _dialog(widgets, theme="light")
     changes: list = []
     dialog.changed.connect(lambda: changes.append(1))
-    dialog.theme.group.button(1).click()          # the current choice again: not a change
+    dialog.theme.group.button(0).click()          # the current choice again: not a change
     dialog.accept()
     assert not changes
     assert (dialog.result_theme, dialog.result_language) == ("light", "tr")

@@ -331,7 +331,7 @@ def test_theme_switch_deletes_the_old_widgets_before_restyling(app) -> None:
 
 def test_settings_dialog_refresh_redraws_in_the_new_language(app) -> None:
     dialog = SettingsDialog("tr", Translator("tr").t, theme="dark")
-    dialog.theme.group.button(1).click()
+    dialog.theme.group.button(0).click()
     dialog.t = Translator("en").t
     dialog.refresh(LIGHT_UI)
     assert dialog.windowTitle() == Translator("en").t("gui.settings.title")

@@ -41,6 +41,8 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9_]+")
 FINDINGS_COLUMNS: tuple[str, ...] = ("code", "severity", "split", "file", "line", "related_line", "class_id",
                                      "class_name", "value")
 #: Column order of ``recommendations.csv``.
+#: Longest text in one CSV cell.
+MAX_CELL_CHARS = 32_000
 RECOMMENDATION_COLUMNS: tuple[str, ...] = ("code", "category", "severity", "params", "n_files", "files")
 
 
@@ -252,10 +254,16 @@ def _size_buckets(result: AnalysisResult) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
+def _file_cell(files: Sequence[str]) -> str:
+    """File names joined for one CSV cell, cut (with ``…``) before spreadsheets would (32 767 characters)."""
+    text = "; ".join(files)
+    return text if len(text) <= MAX_CELL_CHARS else text[:text.rindex("; ", 0, MAX_CELL_CHARS - 3)] + "; …"
+
+
 def _recommendations(result: AnalysisResult) -> pd.DataFrame:
     rows = [{"code": r.code, "category": r.category, "severity": r.severity.value,
              "params": json.dumps(jsonable(r.params), ensure_ascii=False, sort_keys=True, allow_nan=False),
-             "n_files": r.n_files, "files": "; ".join(r.files)} for r in result.recommendations]
+             "n_files": r.n_files, "files": _file_cell(r.files)} for r in result.recommendations]
     return pd.DataFrame(rows, columns=list(RECOMMENDATION_COLUMNS))
 
 

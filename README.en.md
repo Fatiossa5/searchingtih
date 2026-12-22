@@ -131,7 +131,7 @@ analysis, algorithm and the report work the same way. The format used is shown o
   capped penalty. Levels: Ready to train (≥ 85), Almost ready (≥ 65), Room for improvement (≥ 40), Needs fixes first; with any
   priority recommendation the level is at best "Almost ready". All weights and thresholds live in the
   `readiness:` section of `rules.yaml`. The score and its reasons appear on the Results page, in the history
-  list, in the CLI output and in the JSON export (not in the HTML report).
+  list, in the CLI output, in the JSON export and at the top of the HTML report.
 - **Since the last analysis:** when a dataset was analysed before, the Results page shows the change in label file,
   object, class and bad-line counts, resolved/new recommendations and the readiness score difference. Classes
   are matched by name, not by id (a re-export may renumber them).
@@ -153,7 +153,10 @@ analysis, algorithm and the report work the same way. The format used is shown o
   `leakage_groups.csv`, `size_buckets.csv` and the algorithm tables. CSV files are UTF-8 with BOM so Excel shows
   Turkish characters correctly; cells starting with `= + - @` get a leading `'` so they never run as formulas.
   In the app on the Reports page, on the command line with `analyze --json FILE --csv FOLDER`.
-- **HTML report:** a single file that opens offline; Turkish or English.
+- **HTML report:** a single file that opens offline; Turkish or English. It is kept minimal: the readiness score and
+  key numbers on top, then one line per topic (what was found, which classes, what to do). Full explanations,
+  reasons, file lists and tables open on click. Light / dark / system theme can be switched in the report, and the
+  charts follow it.
 - **Multi-dataset comparison:** several datasets are compared by overview figures, class distributions and
   distribution distances (Jensen-Shannon). Classes are matched by **name**, not by id; synonyms
   (`pedestrian=person`) can be defined.
@@ -223,9 +226,10 @@ Running without arguments opens the app (if PySide6 is not installed the help te
   window.
 - **Settings:** every analysis setting (checks, thresholds, algorithms, loading/saving a JSON settings file) is in
   one place, the **Algorithms** page. The Settings dialog (`Ctrl+,`) only holds interface preferences: theme
-  (dark / light / system), language, show the animation in the middle during an analysis (when off, the analysis
+  (light / dark / system; also the sun–moon–screen switch in the top bar, in a narrow window only here), language, show the animation in the middle during an analysis (when off, the analysis
   runs in the background right away) and reduce animations. Changes apply as soon as they are made; there is no
-  OK button. On Windows the window title bar takes the colors of the chosen theme too.
+  OK button. On Windows the window title bar takes the colors of the chosen theme too. The design
+  of the theme change is in `docs/ARAYUZ.txt`.
 
 Keyboard shortcuts:
 
@@ -416,7 +420,7 @@ searchingtih/
 │   ├── predictions.py, split_suggest.py   # label-error hunting with predictions, leakage-safe split suggestion
 │   ├── cache.py     # result cache (JSON + npz, no pickle)
 │   ├── compare.py, pipeline.py, config.py, options.py
-├── report/        # HTML report (Jinja2 templates, matplotlib charts), JSON/CSV export, training command
+├── report/        # HTML report (Jinja2 templates, recommendation digest, matplotlib charts), JSON/CSV export, training command
 ├── gui/           # PySide6 desktop app
 ├── i18n/          # tr.json / en.json translations
 └── cli.py         # command line
@@ -445,7 +449,8 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
    `rules_dataset.py`, decorated with `@rule("<rule_id>")`.
 2. Put thresholds in `rules.yaml`, not in code, and read them via `ctx.rules[...]`.
 3. Add the `rec.<code>` (observation), `rec.<code>.tip` (suggestion) and `rec.<code>.why` (reason) keys to both
-   locale files.
+   locale files, plus `rec.<code>.short` (short title) and `rec.<code>.do` (short action) for the report's single
+   line; the tags in that line come from the `rec.<code>.chip` template (`what: how much`).
 
 ## Known limitations
 

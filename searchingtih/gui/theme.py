@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication
 
 from searchingtih.report.theme import DARK, LIGHT, ChartTheme
 
@@ -86,6 +87,18 @@ def system_is_dark() -> bool:
     if app is None:
         return True
     return app.styleHints().colorScheme() != Qt.ColorScheme.Light
+
+
+def mix_color(old: str, new: str, progress: float) -> str:
+    """The color ``progress`` (0–1) of the way from ``old`` to ``new`` (``#rrggbb``)."""
+    a, b = QColor(old).getRgb()[:3], QColor(new).getRgb()[:3]
+    return QColor(*(round(x + (y - x) * progress) for x, y in zip(a, b))).name()
+
+
+def mixed(old: UiPalette, new: UiPalette, progress: float, tokens: Iterable[str]) -> UiPalette:
+    """The nearer of two palettes with ``tokens`` mixed (one frame of a theme transition)."""
+    return dataclasses.replace(new if progress >= 0.5 else old,
+                               **{name: mix_color(getattr(old, name), getattr(new, name), progress) for name in tokens})
 
 
 def resolve(theme: str) -> UiPalette:

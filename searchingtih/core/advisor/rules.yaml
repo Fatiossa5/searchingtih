@@ -3,7 +3,7 @@
 version: 1
 
 data_quality:
-  max_listed_files: 20            # file names attached to one recommendation
+  max_listed_files: 1000          # file names attached to one recommendation (views show the first few)
   min_duplicate_boxes: 1          # report duplicate boxes from this count on
   min_conflicting_boxes: 1
 
@@ -33,7 +33,7 @@ background:
   max_pct: 10.0
 
 outliers:
-  max_listed_files: 15
+  max_listed_files: 1000
 
 ood:
   excess_factor: 2.0              # report when far images exceed this × the chance expectation

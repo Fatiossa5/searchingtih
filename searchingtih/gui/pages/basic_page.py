@@ -11,7 +11,7 @@ import html
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTableWidgetItem, QVBoxLayout, QWidget
 
 from searchingtih.core.models import TOTAL
 from searchingtih.gui.pages.class_detail import ClassDetailDialog
@@ -20,7 +20,7 @@ from searchingtih.gui.pages.results_page import model_advice_html
 from searchingtih.gui.pages.tools_panels import SplitPanel
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import resolve
-from searchingtih.gui.widgets.common import DataTable, EmptyState, panel
+from searchingtih.gui.widgets.common import DataTable, EmptyState, FlowText, panel
 from searchingtih.gui.widgets.files import copy_text
 from searchingtih.report.commands import training_command
 
@@ -47,8 +47,7 @@ class BasicPage(QWidget):
         layout.addWidget(self.empty)
 
         frame, inner, _ = panel(t("gui.basic.model"))
-        self.model = QTextBrowser()
-        self.model.setMinimumHeight(260)
+        self.model = FlowText()
         self.model.setAccessibleName(t("gui.basic.model"))
         inner.addWidget(self.model)
         command_row = QHBoxLayout()
@@ -158,6 +157,6 @@ class BasicPage(QWidget):
         entry = self.state.current_entry()
         if entry is None or entry.result is None:
             return None
-        dialog = ClassDetailDialog(entry.result, class_id, self.t, self.palette, entry.path, self)
+        dialog = ClassDetailDialog(entry.result, class_id, self.t, self.palette, entry.path, self.window())
         dialog.exec()
         return dialog

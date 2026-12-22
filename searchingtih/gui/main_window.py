@@ -13,9 +13,10 @@ from collections.abc import Callable
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QSettings, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QLibraryInfo, QSettings, QSize, QStandardPaths, Qt, QTimer, QTranslator
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
@@ -35,13 +36,15 @@ from searchingtih.gui.pages.results_page import ResultsPage
 from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui import titlebar
-from searchingtih.gui.theme import resolve, stylesheet
+from searchingtih.gui.theme import THEMES, mixed, resolve, stylesheet
 from searchingtih.gui.widgets.animation import fade_in, set_reduced_motion
 from searchingtih.gui.widgets.theme_fade import LookTransition
+from searchingtih.gui.widgets.theme_switch import ThemeSwitch
 from searchingtih.gui.widgets.common import plain_tip
 from searchingtih.gui.widgets.files import copy_text, reveal
 from searchingtih.gui.widgets.nav import NavBar
 from searchingtih.gui.widgets.overlay import AnalysisOverlay
+from searchingtih.gui.widgets.view_state import capture, restore
 from searchingtih.gui.widgets.wheel_guard import guard_wheel
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
@@ -61,6 +64,8 @@ LOGO_RADIUS_PX = 7
 #: Room in a sidebar row taken by the status dot and margins (name is elided to the rest) and by the list margins.
 HISTORY_TEXT_INSET_PX = 70
 HISTORY_ROW_INSET_PX = 20
+#: Narrowest window that shows the theme switch in the top bar (px).
+THEME_SWITCH_MIN_PX = 1320
 #: Keyboard shortcuts (action → key sequence; shown in tooltips).
 SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "cancel": "Esc"}
 
@@ -167,6 +172,8 @@ class MainWindow(QMainWindow):
         self._before = ("pending", "")             # its status and error before the analysis started
         self._settings_dialog: SettingsDialog | None = None    # while it is open
         self._running_label: QLabel | None = None
+        self.theme_switch: ThemeSwitch | None = None      # in the top bar
+        self._qt_translator = QTranslator(self)
         self._transition: LookTransition | None = None    # a running theme/language transition
         self._shortcuts()
         self._apply_theme()
@@ -210,22 +217,60 @@ class MainWindow(QMainWindow):
             self._transition.finish()              # quick successive choices: the last one wins
         transition = LookTransition([self, *others], self)
         self._transition = transition if transition.active else None
-        old = self.palette_
+        old, old_theme = self.palette_, self.state.theme
+        view = self._view()
         set_reduced_motion(True)                   # the new pages appear complete below the covers
         try:
             change()
         finally:
+            self._restore_view(view)               # first: the charts of its tabs are drawn before the fade
             set_reduced_motion(self.state.reduce_motion)
             self.overlay.resume_motion()
             new, faded = self.palette_, transition.active
+            switches = [self.theme_switch, *(w.theme for w in others if isinstance(w, SettingsDialog))]
 
             def step(progress: float) -> None:
                 if faded and new != old:
                     titlebar.blend(old, new, progress)
+                    for switch in filter(shiboken6.isValid, switches):
+                        switch.set_palette_colors(mixed(old, new, progress, ThemeSwitch.TOKENS))
                 if progress >= 1.0 and self._transition is transition:
                     self._transition = None
 
-            transition.start(step)
+            def slide() -> None:
+                for switch in filter(shiboken6.isValid, switches):
+                    switch.slide_from(old_theme)
+
+            transition.start(step, switches, slide)
+
+    def _view(self) -> dict[str, Any]:
+        """What the user sees and entered on every page (a rebuild must not throw it away)."""
+        focus = self.focusWidget()                 # of this window, also while a dialog is open
+        return {"pages": [capture(self.pages.widget(i)) for i in range(self.pages.count())],
+                "compare": self.compare_page.view(), "check": self.validation_page.predictions.outcome(),
+                "split": self.basic_page.split_panel.suggestion,
+                "focus": None if focus is None or not self.isAncestorOf(focus)
+                else "switch" if self.theme_switch.isAncestorOf(focus) else "page"}
+
+    def _restore_view(self, view: dict[str, Any]) -> None:
+        self.compare_page.restore(view["compare"])
+        self.validation_page.predictions.restore(view["check"])
+        self.basic_page.split_panel.restore(view["split"])
+        for index, state in enumerate(view["pages"]):
+            restore(self.pages.widget(index), state)
+        target = {"switch": self.theme_switch.group.checkedButton(), "page": self.pages.currentWidget()}.get(view["focus"])
+        if target is not None:      # later: after an arrow key Qt still gives the focus to the replaced button
+            QTimer.singleShot(0, target, target.setFocus)
+
+    def _choose_theme(self, theme: str) -> None:
+        """Theme switch in the top bar. Applied after its click: the change deletes the switch itself."""
+        QTimer.singleShot(0, self, lambda: self._set_theme(theme))
+
+    def _set_theme(self, theme: str) -> None:
+        if resolve(theme) == self.palette_:
+            self.state.set_theme(theme)            # e.g. dark → system on a dark OS: only remembered
+        else:
+            self._change_look(lambda: self.state.set_theme(theme))
 
     def _shutdown_pages(self) -> None:
         """End the background work of the current pages (before they are deleted)."""
@@ -257,6 +302,7 @@ class MainWindow(QMainWindow):
     def _build(self) -> None:
         self._shutdown_pages()
         self.translator = Translator(self.state.language)
+        self._translate_qt(self.state.language)
         self.setWindowTitle(f"Searchingtih — {self.t('app.tagline')}")
         root = QWidget()
         root.setObjectName("root")
@@ -304,6 +350,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._status_bar())
         guard_wheel(root)
         self.setCentralWidget(root)
+        self._show_banner()       # not earlier: a visible widget without a parent is a window of its own
+        self._fit_top_bar(self.width())
         self.overlay = AnalysisOverlay(root, self.palette_, self.t("gui.status.cancel"),
                                        lambda value: self.t("gui.status.percent", value=value),
                                        self.t("gui.overlay.background"))
@@ -320,6 +368,13 @@ class MainWindow(QMainWindow):
                 self.overlay.show_running(self.t("gui.overlay.running", name=entry.name if entry else ""),
                                           self._progress[0])
                 self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]))
+
+    def _translate_qt(self, language: str) -> None:
+        """Texts Qt itself shows (context menus, file and message dialogs) in the interface language."""
+        app = QApplication.instance()
+        app.removeTranslator(self._qt_translator)
+        if self._qt_translator.load(f"qtbase_{language}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(self._qt_translator)
 
     def _top_bar(self) -> QWidget:
         bar = QWidget()
@@ -355,6 +410,10 @@ class MainWindow(QMainWindow):
         self.top_progress.setAccessibleName(self.t("gui.status.working"))
         self.top_progress.setVisible(False)
         layout.addWidget(self.top_progress, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.theme_switch = ThemeSwitch(self.palette_, {name: self.t(f"gui.theme.{name}") for name in THEMES},
+                                        self.state.theme)
+        self.theme_switch.chosen.connect(self._choose_theme)
+        layout.addWidget(self.theme_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         for key, slot, shortcut in (("gui.top.load", self.load_dataset, "load"),
                                     ("gui.top.report", self._top_report, "report"),
                                     ("gui.top.settings", self._open_settings_later, "settings")):
@@ -488,7 +547,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.banner_text, 1)
         layout.addWidget(show)
         layout.addWidget(close)
-        self._show_banner()
+        self.banner.hide()                   # shown by _build once it is inside the window
         return self.banner
 
     def _show_banner(self, message: tuple[str, dict] | None = None) -> None:
@@ -847,6 +906,7 @@ class MainWindow(QMainWindow):
 
             if same_look:
                 change()                            # e.g. dark → system on a dark OS: only remembered
+                self.theme_switch.set_value(self.state.theme)
             else:
                 self._change_look(change, dialog)
 
@@ -896,6 +956,15 @@ class MainWindow(QMainWindow):
         self.status_text.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, self.status_text.maximumWidth()))
         self.status_text.setToolTip(plain_tip(text))
         self.status_text.setAccessibleName(text)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._fit_top_bar(event.size().width())
+
+    def _fit_top_bar(self, width: int) -> None:
+        """A narrow window has no room for the theme switch in its top bar (the settings have it too)."""
+        if self.theme_switch is not None and shiboken6.isValid(self.theme_switch):   # not between two builds
+            self.theme_switch.setVisible(width >= THEME_SWITCH_MIN_PX)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._transition is not None:

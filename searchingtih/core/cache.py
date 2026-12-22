@@ -22,6 +22,7 @@ cache misses (corrupt entries are deleted), write problems are logged and ignore
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -32,6 +33,7 @@ import secrets
 import tempfile
 from collections.abc import Callable, Mapping
 from enum import Enum
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +59,7 @@ from searchingtih.core.validation import ValidationResult
 logger = logging.getLogger(__name__)
 
 #: Version of the on-disk format; bump on any change. Entries of another version are misses.
-CACHE_VERSION: int = 2
+CACHE_VERSION: int = 3
 #: Default number of datasets kept; the least recently used entries beyond this are evicted.
 MAX_CACHE_ENTRIES: int = 30
 #: Numeric arrays with at most this many elements are stored inline in the JSON tree.
@@ -443,10 +445,16 @@ def _listing(root: Path) -> list[str]:
     return lines
 
 
+@functools.cache
+def _rules_text() -> str:
+    """The packaged recommendation rules: other thresholds give other results."""
+    return resources.files("searchingtih.core.advisor").joinpath("rules.yaml").read_text(encoding="utf-8")
+
+
 def fingerprint(root: Path, config: AnalysisConfig) -> str:
     """Hash of everything an analysis result depends on.
 
-    Covers the tool version, :data:`CACHE_VERSION`, the settings and a walk of every file under
+    Covers the tool version, :data:`CACHE_VERSION`, the packaged ``rules.yaml``, the settings and a walk of every file under
     ``root``: relative POSIX path plus size and modification time for non-image files; image files
     contribute only their relative name (they are never opened or stat-ed). Directory links are
     not followed and linked files that resolve outside ``root`` are skipped.
@@ -460,7 +468,7 @@ def fingerprint(root: Path, config: AnalysisConfig) -> str:
     """
     resolved = Path(os.path.realpath(root))
     digest = hashlib.sha256()
-    header = [__version__, str(CACHE_VERSION), json.dumps(config.to_dict(), sort_keys=True)]
+    header = [__version__, str(CACHE_VERSION), json.dumps(config.to_dict(), sort_keys=True), _rules_text()]
     for line in header + _listing(resolved):
         digest.update(line.encode("utf-8", "surrogatepass"))
         digest.update(b"\n")

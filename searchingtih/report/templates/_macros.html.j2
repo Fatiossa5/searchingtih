@@ -1,6 +1,6 @@
 {% macro render_table(tbl, file_columns=()) %}
   {% if tbl and tbl.rows %}
-  <div class="scroll"><table>
+  <div class="scroll" tabindex="0"><table>
     <thead><tr>{% for h in tbl.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for row in tbl.rows %}<tr>{% for cell in row %}<td{% if loop.index0 in file_columns %} class="file"{% endif %}>{{ cell }}</td>{% endfor %}</tr>{% endfor %}
@@ -11,3 +11,4 @@
   <p class="muted">{{ t("report.none") }}</p>
   {% endif %}
 {% endmacro %}
+{% macro fold(title) %}<details class="fold"><summary>{{ title }}</summary><div class="inside">{{ caller() }}</div></details>{% endmacro %}

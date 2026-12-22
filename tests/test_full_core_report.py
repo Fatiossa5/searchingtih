@@ -13,6 +13,7 @@ from searchingtih.core.config import AlgorithmSelection, AnalysisConfig
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.options import CompareOptions
 from searchingtih.core.pipeline import run_analysis
+from searchingtih.i18n import Translator
 from searchingtih.report.compare_render import render_compare_html
 from searchingtih.report.render import render_html
 from tests.fixtures.synthetic import DatasetSpec, build_dataset, write_raw
@@ -171,13 +172,13 @@ def test_duplicate_files_inside_a_split(leaky) -> None:
 
 
 def test_leakage_can_be_switched_off(tmp_path: Path) -> None:
-    """run_leakage=False skips the stage (result.leakage is None); the report omits that section."""
+    """run_leakage=False skips the stage (result.leakage is None); the report says so instead of staying silent."""
     root = build_dataset(tmp_path / "ds", DatasetSpec(["a"], {"train": {"a": [OK]}, "valid": {"b": [OK]}}))
     result = run_analysis(root, FAST.replace(run_leakage=False))
     assert result.leakage is None
     html = render_html(result, "en")
     _assert_clean_report(html, "en")
-    assert 'id="leakage"' not in html and 'id="summary"' in html
+    assert Translator("en").t("report.leakage_off") in html
 
 
 def test_imbalanced_classes(tmp_path: Path) -> None:

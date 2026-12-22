@@ -29,7 +29,7 @@ from searchingtih.gui.persistence import _summary  # noqa: E402
 from searchingtih.gui.pictures import app_icon  # noqa: E402
 from searchingtih.gui.settings_dialog import SettingsDialog  # noqa: E402
 from searchingtih.gui.state import AppState  # noqa: E402
-from searchingtih.gui.theme import DARK_UI, LIGHT_UI  # noqa: E402
+from searchingtih.gui.theme import DARK_UI, LIGHT_UI, mix_color  # noqa: E402
 from searchingtih.gui.widgets.animation import set_reduced_motion  # noqa: E402
 from searchingtih.i18n import Translator  # noqa: E402
 from searchingtih.report.render import render_html  # noqa: E402
@@ -174,7 +174,8 @@ def test_every_recommendation_has_message_tip_and_reason_in_both_languages() -> 
         assert len(codes) > 25
         for code in codes:
             rec = Recommendation(code, "splits", Severity.INFO)
-            assert all(translator.has(key) for key in (rec.message_key, rec.tip_key, rec.reason_key)), code
+            assert all(translator.has(key) for key in (rec.message_key, rec.tip_key, rec.reason_key,
+                                                      *(f"rec.{code}.{part}" for part in ("short", "do", "chip")))), code
 
 
 # ------------------------------------------------------------------------------------------ algorithms page
@@ -245,9 +246,9 @@ def test_closing_during_the_fade_is_safe(window: MainWindow) -> None:
 
 
 def test_title_bar_colors_are_mixed_evenly() -> None:
-    assert titlebar._mix("#000000", "#ffffff", 0.0) == "#000000"
-    assert titlebar._mix("#000000", "#ffffff", 1.0) == "#ffffff"
-    assert titlebar._mix("#102030", "#304050", 0.5) == "#203040"
+    assert mix_color("#000000", "#ffffff", 0.0) == "#000000"
+    assert mix_color("#000000", "#ffffff", 1.0) == "#ffffff"
+    assert mix_color("#102030", "#304050", 0.5) == "#203040"
 
 
 # ------------------------------------------------------------------------------------------ taskbar icon

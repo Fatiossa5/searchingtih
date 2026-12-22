@@ -131,7 +131,7 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   her biri üst sınırlı bir ceza düşer. Düzeyler: Eğitime hazır (≥ 85), Neredeyse hazır (≥ 65), Biraz daha
   iyileştirilebilir (≥ 40), Önce düzeltme gerekiyor; öncelikli bir öneri varsa puan en fazla "Neredeyse hazır" olur.
   Tüm ağırlıklar ve eşikler `rules.yaml` dosyasının `readiness:` bölümündedir. Puan ve nedenleri Sonuçlar
-  sayfasında, geçmiş listesinde, CLI çıktısında ve JSON dışa aktarımında görünür (HTML raporda yoktur).
+  sayfasında, geçmiş listesinde, CLI çıktısında, JSON dışa aktarımında ve HTML raporun başında görünür.
 - **Son analizden bu yana:** aynı veri seti daha önce analiz edildiyse Sonuçlar sayfası etiket dosyası, nesne,
   sınıf ve hatalı satır sayılarındaki değişimi, çözülen/yeni önerileri ve hazırlık puanı farkını gösterir.
   Sınıflar kimlikle değil adla eşleştirilir (yeniden dışa aktarımda numaralar değişebilir).
@@ -154,7 +154,10 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   Excel'in Türkçe karakterleri doğru göstermesi için BOM'lu UTF-8'dir; `= + - @` ile başlayan hücreler
   formül olarak çalışmasın diye başına `'` eklenir. Arayüzde Raporlar sayfasında, komut satırında
   `analyze --json DOSYA --csv KLASÖR` ile.
-- **HTML rapor:** tek dosya, çevrimdışı açılır; Türkçe veya İngilizce.
+- **HTML rapor:** tek dosya, çevrimdışı açılır; Türkçe veya İngilizce. Sade tutulur: üstte hazırlık puanı ve temel
+  sayılar, ardından her konu için tek satır (ne bulundu, hangi sınıflar, ne yapmalı). Tam açıklamalar, gerekçeler,
+  dosya listeleri ve tablolar tıklanınca açılır. Açık / koyu / sistem teması rapordan değiştirilir; grafikler de
+  temaya uyar.
 - **Çoklu set karşılaştırma:** birden çok veri seti genel değerler, sınıf dağılımları ve dağılım farkları
   (Jensen-Shannon) açısından karşılaştırılır. Sınıflar kimlikle değil **adla** eşleştirilir; eş anlamlılar
   (`pedestrian=person`) tanımlanabilir.
@@ -226,9 +229,10 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   ve doğrulama bulgularını tek pencerede gösterir.
 - **Ayarlar:** analiz ayarlarının tamamı (kontroller, eşikler, algoritmalar, JSON ayar dosyası yükleme/kaydetme)
   **Algoritmalar** sayfasında tek yerdedir. Ayarlar penceresi (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
-  tema (koyu / açık / sistem), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
+  tema (açık / koyu / sistem; üst çubuktaki güneş–ay–ekran düğmesiyle de değişir, dar pencerede yalnızca Ayarlar'da), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
   arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
-  Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır.
+  Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır. Tema geçişinin tasarımı `docs/ARAYUZ.txt`
+  dosyasındadır.
 
 Klavye kısayolları:
 
@@ -418,7 +422,7 @@ searchingtih/
 │   ├── predictions.py, split_suggest.py   # tahminlerle etiket hatası avı, sızıntısız bölme önerisi
 │   ├── cache.py     # sonuç önbelleği (JSON + npz, pickle yok)
 │   ├── compare.py, pipeline.py, config.py, options.py
-├── report/        # HTML rapor (Jinja2 şablonları, matplotlib grafikleri), JSON/CSV dışa aktarma, eğitim komutu
+├── report/        # HTML rapor (Jinja2 şablonları, öneri özeti (digest), matplotlib grafikleri), JSON/CSV dışa aktarma, eğitim komutu
 ├── gui/           # PySide6 masaüstü arayüzü
 ├── i18n/          # tr.json / en.json çevirileri
 └── cli.py         # komut satırı
@@ -448,8 +452,9 @@ bunları `i18n` ile çevirir.
 1. `searchingtih/core/advisor/rules_quality.py` veya `rules_dataset.py` içinde `@rule("<kural_id>")` ile
    işaretlenmiş, `Recommendation` listesi döndüren bir fonksiyon yazın.
 2. Eşikleri koda değil `rules.yaml` dosyasına koyun ve `ctx.rules[...]` ile okuyun.
-3. Her iki dil dosyasına `rec.<code>` (gözlem), `rec.<code>.tip` (öneri) ve `rec.<code>.why` (gerekçe)
-   anahtarlarını ekleyin.
+3. Her iki dil dosyasına `rec.<code>` (gözlem), `rec.<code>.tip` (öneri), `rec.<code>.why` (gerekçe) ile
+   raporun tek satırı için `rec.<code>.short` (kısa başlık) ve `rec.<code>.do` (kısa eylem) anahtarlarını ekleyin;
+   satırdaki etiketler `rec.<code>.chip` şablonundan gelir (`ne: ne kadar`).
 
 ## Bilinen sınırlamalar
 

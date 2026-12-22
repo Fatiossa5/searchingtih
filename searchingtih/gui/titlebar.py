@@ -13,14 +13,13 @@ one showed up now and then; :func:`set_class_icon` replaces it with the applicat
 from __future__ import annotations
 
 import ctypes
-import dataclasses
 import sys
 
 from PySide6.QtCore import QSize
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QWindow
+from PySide6.QtGui import QGuiApplication, QIcon, QWindow
 from PySide6.QtWidgets import QWidget
 
-from searchingtih.gui.theme import UiPalette
+from searchingtih.gui.theme import UiPalette, mixed
 
 # DwmSetWindowAttribute attribute ids (dwmapi.h). Older Windows versions ignore the ones they lack.
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
@@ -45,22 +44,14 @@ def _colorref(color: str) -> int:
     return ((value & 0xFF) << 16) | (value & 0xFF00) | (value >> 16)
 
 
-def _mix(old: str, new: str, progress: float) -> str:
-    """The color ``progress`` (0–1) of the way from ``old`` to ``new``."""
-    a, b = QColor(old), QColor(new)
-    return QColor(*(round(x + (y - x) * progress) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3]))).name()
-
-
 def blend(old: UiPalette, new: UiPalette, progress: float) -> None:
     """Title bars of all open windows part of the way from ``old`` to ``new`` (theme transition)."""
     if not _native():
         return
-    mixed = dataclasses.replace(new if progress >= 0.5 else old,
-                                **{name: _mix(getattr(old, name), getattr(new, name), progress)
-                                   for name in ("bar", "text", "line")})
+    colors = mixed(old, new, progress, ("bar", "text", "line"))
     for window in QGuiApplication.topLevelWindows():
         if window.isVisible():
-            paint(window, mixed)
+            paint(window, colors)
 
 
 def set_class_icon(widget: QWidget, icon: QIcon) -> None:

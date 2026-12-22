@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import html
+import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import shiboken6
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-                               QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPalette, QTextOption
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlider, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+                               QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
 from searchingtih.gui.widgets.animation import count_up
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
+from searchingtih.gui.widgets.wheel_guard import enclosing_scroll_area
 
 if TYPE_CHECKING:            # matplotlib is loaded when the first chart is drawn: the window opens faster
     from matplotlib.figure import Figure
@@ -173,6 +175,8 @@ class ChartView(QWidget):
 
         self._pending = None
         canvas = FigureCanvasQTAgg(figure)
+        # Charts are pictures here; matplotlib's canvas would swallow the wheel and stop the page scrolling.
+        canvas.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         # Behind the picture: at fractional screen scales a white line showed at the canvas edge otherwise.
         canvas.setPalette(QPalette(QColor(to_hex(figure.get_facecolor()))))
         canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -236,6 +240,83 @@ class DonutView(ChartView):
             QTimer.singleShot(0, self, self._relayout)   # never swap the canvas inside its own resize
 
 
+#: Distance kept to the edge when a line is scrolled into view (px).
+REVEAL_MARGIN_PX = 40
+_PLAIN = (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+_SCROLL_KEYS = {
+    Qt.Key.Key_PageDown: QAbstractSlider.SliderAction.SliderPageStepAdd,
+    Qt.Key.Key_PageUp: QAbstractSlider.SliderAction.SliderPageStepSub,
+    Qt.Key.Key_Space: QAbstractSlider.SliderAction.SliderPageStepAdd,
+    Qt.Key.Key_Down: QAbstractSlider.SliderAction.SliderSingleStepAdd,
+    Qt.Key.Key_Up: QAbstractSlider.SliderAction.SliderSingleStepSub,
+    Qt.Key.Key_Home: QAbstractSlider.SliderAction.SliderToMinimum,
+    Qt.Key.Key_End: QAbstractSlider.SliderAction.SliderToMaximum,
+}
+
+
+class FlowText(QTextBrowser):
+    """Rich text as tall as its content: the page scrolls, never a second scroll bar inside it."""
+
+    def __init__(self, minimum_px: int = 120) -> None:
+        super().__init__()
+        self._minimum_px = minimum_px
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.document().documentLayout().documentSizeChanged.connect(lambda _: self._fit())
+
+    def _fit(self) -> None:
+        """Follow the content while shown; on a hidden tab it must not stretch the visible one."""
+        frame = self.height() - self.viewport().height()
+        needed = math.ceil(self.document().size().height()) + max(0, frame)
+        self.setMinimumHeight(max(self._minimum_px, needed) if self.isVisible() else 0)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._fit()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().hideEvent(event)
+        self._fit()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.ignore()                            # the page's
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """Scrolling keys move the page; everything else (copy, select, links) stays here."""
+        action = _SCROLL_KEYS.get(Qt.Key(event.key())) if event.modifiers() in _PLAIN else None
+        area = enclosing_scroll_area(self)
+        if action is None or area is None:
+            super().keyPressEvent(event)
+        else:
+            area.verticalScrollBar().triggerAction(action)
+
+    def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802 - Qt API
+        moved = super().focusNextPrevChild(forward)
+        if moved and self.hasFocus():
+            self._reveal(self.cursorRect().center().y())      # the link that has the focus now
+        return moved
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().mouseMoveEvent(event)
+        if event.buttons() & Qt.MouseButton.LeftButton and self.textCursor().hasSelection():
+            self._reveal(int(event.position().y()))           # selecting beyond the visible part
+
+    def _reveal(self, y: int) -> None:
+        area = enclosing_scroll_area(self)
+        if area is not None:
+            spot = self.viewport().mapTo(area.widget(), QPoint(0, y))
+            area.ensureVisible(area.horizontalScrollBar().value(), spot.y(), 0, REVEAL_MARGIN_PX)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
+        menu = self.createStandardContextMenu(event.pos())
+        for action in menu.actions():
+            if action.objectName() == "link-copy":            # links are internal commands, not addresses
+                menu.removeAction(action)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
+
 class DataTable(QTableWidget):
     """Read-only, sortable table filled from header + row lists.
 
@@ -253,6 +334,7 @@ class DataTable(QTableWidget):
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setAlternatingRowColors(True)
+        self.setTabKeyNavigation(False)       # Tab leaves the table; arrows move inside it
         self.verticalHeader().setVisible(False)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.horizontalHeader().setStretchLastSection(True)
@@ -277,8 +359,21 @@ class DataTable(QTableWidget):
                 self.setItem(r, c, item)
         self.setSortingEnabled(True)
         self.resizeColumnsToContents()
-        for column in range(self.columnCount()):   # without the slack, cells that just fit end in '…'
+        for column in range(self.columnCount() - 1):   # (the last one stretches) without the slack, cells that just fit end in '…'
             self.setColumnWidth(column, self.columnWidth(column) + CELL_SLACK_PX)
+
+    def sorting(self) -> tuple[int, Qt.SortOrder]:
+        """Column and direction the table is sorted by."""
+        header = self.horizontalHeader()
+        return header.sortIndicatorSection(), header.sortIndicatorOrder()
+
+    def set_sorting(self, sorting: tuple[int, Qt.SortOrder]) -> None:
+        self.sortByColumn(*sorting)
+
+    def show_all_rows(self) -> None:
+        """No inner scrolling: at least as tall as its rows (for short tables)."""
+        rows = sum(self.rowHeight(r) for r in range(self.rowCount()))
+        self.setMinimumHeight(self.horizontalHeader().sizeHint().height() + rows + 2 * self.frameWidth() + CELL_SLACK_PX)
 
     def set_context(self, t: Callable[..., str], root: Callable[[], Path | None] = lambda: None,
                     file_column: int | None = None) -> None:

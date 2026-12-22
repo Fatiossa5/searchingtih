@@ -21,13 +21,26 @@ def make_dataset(tmp_path: Path) -> Callable[[DatasetSpec, str], Path]:
     return factory
 
 
+def _qt_widgets():
+    """The QtWidgets module if this process runs a Qt application, else ``None`` (never imports Qt itself)."""
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    return widgets if widgets is not None and widgets.QApplication.instance() is not None else None
+
+
 @pytest.fixture(autouse=True)
 def _delete_closed_windows():
-    """Carry out ``deleteLater`` after every test: without a running event loop Qt never does, so closed windows
-    pile up and every later theme change restyles all of them (tests became slower and slower)."""
+    """Really delete the windows a test opened and closed: signal connections keep them alive, and without a
+    running event loop Qt never carries out ``deleteLater``. They would pile up and every later theme change
+    would restyle all of them (tests became slower and slower)."""
+    widgets = _qt_widgets()
+    before = set(widgets.QApplication.topLevelWidgets()) if widgets is not None else set()
     yield
-    widgets = sys.modules.get("PySide6.QtWidgets")
-    if widgets is not None and widgets.QApplication.instance() is not None:
-        from PySide6.QtCore import QEvent
+    widgets = _qt_widgets()
+    if widgets is None:
+        return
+    from PySide6.QtCore import QEvent
 
-        widgets.QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    for window in widgets.QApplication.topLevelWidgets():
+        if window not in before and window.isHidden() and window.parent() is None:
+            window.deleteLater()
+    widgets.QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

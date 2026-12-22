@@ -1,156 +1,159 @@
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head.html.j2" %}
 <title>{{ t("report.title") }} — {{ dataset }}</title>
 {% include "_style.html.j2" %}
 </head>
 <body>
-{% from "_macros.html.j2" import render_table with context %}
-<div class="layout">
-<nav>
+{% from "_macros.html.j2" import render_table, fold with context %}
+<header><div class="bar">
   <div class="brand">Searching<span>tih</span></div>
-  <div class="ds">{{ dataset }}</div>
-  <a href="#summary">{{ t("report.section.summary") }}</a>
-  <a href="#recommendations">{{ t("report.section.recommendations") }}</a>
-  <a href="#model">{{ t("report.section.model") }}</a>
-  <a href="#distribution">{{ t("report.section.distribution") }}</a>
-  <a href="#geometry">{{ t("report.section.geometry") }}</a>
-  <a href="#validation">{{ t("report.section.validation") }}</a>
-  {% if leakage %}<a href="#leakage">{{ t("report.section.leakage") }}</a>{% endif %}
-  {% if algorithms %}<a href="#algorithms">{{ t("report.section.algorithms") }}</a>{% endif %}
-</nav>
+  <nav>
+    <a href="#recommendations">{{ t("report.todo") }}</a>
+    <a href="#model">{{ t("report.section.model") }}</a>
+    <a href="#distribution">{{ t("report.section.distribution") }}</a>
+    <a href="#geometry">{{ t("report.section.geometry") }}</a>
+    <a href="#validation">{{ t("report.section.validation") }}</a>
+    <a href="#leakage">{{ t("report.section.leakage") }}</a>
+    {% if algorithms %}<a href="#algorithms">{{ t("report.section.algorithms") }}</a>{% endif %}
+  </nav>
+  {% include "_theme_switch.html.j2" %}
+</div></header>
 <main>
-  <h1>{{ t("report.title") }}</h1>
-  <div class="meta">{{ dataset }} · {{ created }} · Searchingtih {{ version }}</div>
-
   <section id="summary">
-    <h2>{{ t("report.section.summary") }}</h2>
-    <div class="cards">
-      {% for label, value in summary.cards %}<div class="card"><div class="label">{{ label }}</div><div class="value">{{ value }}</div></div>{% endfor %}
+    <h1>{{ dataset }}</h1>
+    <div class="meta">{{ created }} · Searchingtih {{ version }}</div>
+    <div class="box hero">
+      <svg class="ring" viewBox="0 0 36 36" role="img" aria-label="{{ t("report.readiness") }}: {{ summary.score }}/100"><circle class="track" cx="18" cy="18" r="15.9"/>{% if summary.score %}<circle class="value" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="{{ summary.score }} 100" transform="rotate(-90 18 18)"/>{% endif %}<text x="18" y="21.5">{{ summary.score }}</text></svg>
+      <div>
+        <div class="muted">{{ t("report.readiness") }}</div>
+        <div class="level">{{ summary.level }}</div>
+        <div class="facts">{% for value, name in summary.facts %}<div><b>{{ value }}</b> <span>{{ name }}</span></div>{% endfor %}</div>
+      </div>
     </div>
-    <div class="panel assume">
-      <b>{{ t("report.assumptions") }}</b>
-      <ul>{% for item in assumptions %}<li>{{ item }}</li>{% endfor %}</ul>
-    </div>
-    <h3>{{ t("report.splits") }}</h3>
-    {{ render_table(summary.splits) }}
+    {% call fold(t("report.how")) %}
+      {% if summary.factors %}<ul>{% for points, text in summary.factors %}<li>−{{ points }} · {{ text }}</li>{% endfor %}</ul>{% endif %}
+      <h3>{{ t("report.assumptions") }}</h3>
+      <ul class="muted">{% for item in assumptions %}<li>{{ item }}</li>{% endfor %}</ul>
+      <h3>{{ t("report.splits") }}</h3>
+      {{ render_table(summary.splits) }}
+    {% endcall %}
   </section>
 
   <section id="recommendations">
-    <h2>{{ t("report.section.recommendations") }}</h2>
-    {% if not recommendations %}<p class="muted">{{ t("report.no_recommendations") }}</p>{% endif %}
-    {% for group in recommendations %}
-      <h3>{{ group.title }}</h3>
-      {% for rec in group["items"] %}
-      <div class="panel rec {{ rec.severity }}">
-        <div class="head"><span class="badge {{ rec.severity }}">{{ rec.icon }} {{ rec.severity_label }}</span><span class="msg">{{ rec.message }}</span></div>
-        <div class="tip"><b>{{ t("report.tip") }}</b> {{ rec.tip }}</div>
-        <div class="why"><b>{{ t("report.why") }}</b> {{ rec.reason }}</div>
-        {% if rec.similar %}
-        <details><summary>{{ t("report.similar", count=rec.similar|length) }}</summary>
-          <ul style="font-family:inherit;font-size:13px">{% for m in rec.similar %}<li>{{ m }}</li>{% endfor %}</ul>
-        </details>
-        {% endif %}
-        {% if rec.files %}
-        <details><summary>{{ t("report.related_files", count=rec.files|length + rec.more_files) }}</summary>
-          <ul>{% for f in rec.files %}<li>{{ f }}</li>{% endfor %}</ul>
-          {% if rec.more_files %}<div class="more">{{ t("report.more_files", count=rec.more_files) }}</div>{% endif %}
-        </details>
-        {% endif %}
-      </div>
+    <h2>{{ t("report.todo") }}</h2>
+    {% if recommendations %}
+    <div class="legend"><span><i class="dot error"></i>{{ t("rec.level.error") }}</span><span><i class="dot warning"></i>{{ t("rec.level.warning") }}</span><span><i class="dot info"></i>{{ t("rec.level.info") }}</span></div>
+    <div class="box todo">
+      {% for rec in recommendations %}
+      <details class="rec">
+        <summary><span class="dot {{ rec.severity }}" title="{{ rec.severity_label }}"></span><span class="title">{{ rec.title }}</span><span class="chips">{% for chip in rec.chips %}<span class="chip">{{ chip.label }}{% if chip.label and chip.value %}: {% endif %}{% if chip.value %}<b>{{ chip.value }}</b>{% endif %}</span>{% endfor %}{% if rec.more_chips %}<span class="chip">{{ t("report.more", count=rec.more_chips) }}</span>{% endif %}</span><span class="do">{{ rec.action }}</span></summary>
+        <div class="full">
+          <ul>{% for message in rec.messages %}<li>{{ message }}</li>{% endfor %}</ul>
+          {% if rec.tip %}<p><b>{{ t("report.tip") }}</b> {{ rec.tip }}</p>{% endif %}
+          {% if rec.reason %}<p class="muted"><b>{{ t("report.why") }}</b> {{ rec.reason }}</p>{% endif %}
+          {% if rec.files %}
+          {% call fold(t("report.related_files", count=rec.files|length + rec.more_files)) %}<ul class="files">{% for f in rec.files %}<li>{{ f }}</li>{% endfor %}</ul>{% if rec.more_files %}<div class="more">{{ t("report.more_files", count=rec.more_files) }}</div>{% endif %}{% endcall %}
+          {% endif %}
+        </div>
+      </details>
       {% endfor %}
-    {% endfor %}
+    </div>
+    {% else %}<p class="muted">{{ t("report.no_recommendations") }}</p>{% endif %}
   </section>
 
   <section id="model">
-    <h2>{{ t("model.title") }}</h2>
+    <h2>{{ t("report.section.model") }}</h2>
     {% if model %}
-      <div class="disclaimer">{{ model.disclaimer }}</div>
-      <div class="grid2">
-        <div class="panel"><table>{% for k, v in model.rows %}<tr><th>{{ k }}</th><td><code>{{ v }}</code></td></tr>{% endfor %}</table></div>
-        <div class="panel"><b>{{ t("report.model.command") }}</b><pre>{{ model.command }}</pre></div>
-      </div>
-      <h3>{{ t("report.model.reasons") }}</h3>
-      <div class="panel"><ul>{% for r in model.reasons %}<li>{{ r }}</li>{% endfor %}</ul></div>
+    <div class="box">
+      <div class="chips">{% for k, v in model.rows %}<span class="chip">{{ k }} <b>{{ v }}</b></span>{% endfor %}</div>
+      <pre>{{ model.command }}</pre>
+      {% call fold(t("report.model.reasons")) %}<ul>{% for r in model.reasons %}<li>{{ r }}</li>{% endfor %}</ul><p class="muted">{{ model.disclaimer }}</p>{% endcall %}
+    </div>
     {% else %}<p class="muted">{{ t("report.none") }}</p>{% endif %}
   </section>
 
   <section id="distribution">
     <h2>{{ t("report.section.distribution") }}</h2>
-    <h3>{{ t("report.class_distribution") }}</h3>
     <div class="chart">{{ distribution.class_donut }}</div>
-    <div class="chart">{{ distribution.class_chart }}</div>
-    {{ render_table(distribution.class_table) }}
-    {% if distribution.imbalance %}
-      <h3>{{ t("report.imbalance_title") }}</h3>
-      <div class="panel"><ul>{% for i in distribution.imbalance %}<li><b>{{ i.split }}:</b> {{ i.text }}</li>{% endfor %}</ul></div>
-    {% endif %}
-    {% if distribution.tests %}<h3>{{ t("report.split_tests") }}</h3><p class="muted">{{ t("report.split_tests_note") }}</p>{{ render_table(distribution.tests) }}{% endif %}
-    {% if distribution.consistency %}<h3>{{ t("report.consistency") }}</h3>{{ render_table(distribution.consistency) }}{% endif %}
-    <h3>{{ t("report.per_image") }}</h3>
-    <div class="chart">{{ distribution.per_image_chart }}</div>
-    {{ render_table(distribution.per_image_table) }}
-    {% if distribution.cooccurrence_chart %}<h3>{{ t("report.cooccurrence") }}</h3><div class="chart">{{ distribution.cooccurrence_chart }}</div>{% endif %}
+    {% call fold(t("report.details")) %}
+      <div class="chart">{{ distribution.class_chart }}</div>
+      {{ render_table(distribution.class_table) }}
+      {% if distribution.imbalance %}<h3>{{ t("report.imbalance_title") }}</h3><ul>{% for i in distribution.imbalance %}<li><b>{{ i.split }}:</b> {{ i.text }}</li>{% endfor %}</ul>{% endif %}
+      {% if distribution.tests %}<h3>{{ t("report.split_tests") }}</h3><p class="muted">{{ t("report.split_tests_note") }}</p>{{ render_table(distribution.tests) }}{% endif %}
+      {% if distribution.consistency %}<h3>{{ t("report.consistency") }}</h3>{{ render_table(distribution.consistency) }}{% endif %}
+      <h3>{{ t("report.per_image") }}</h3>
+      <div class="chart">{{ distribution.per_image_chart }}</div>
+      {{ render_table(distribution.per_image_table) }}
+      {% if distribution.cooccurrence_chart %}<h3>{{ t("report.cooccurrence") }}</h3><div class="chart">{{ distribution.cooccurrence_chart }}</div>{% endif %}
+    {% endcall %}
   </section>
 
   <section id="geometry">
     <h2>{{ t("report.section.geometry") }}</h2>
-    <h3>{{ t("report.heatmap") }}</h3>
-    <div class="grid2"><div class="chart">{{ geometry.heatmap }}</div></div>
-    {% if geometry.class_heatmaps %}
+    <div class="grid2">
+      <div class="chart"><div class="small-title">{{ t("report.heatmap") }}</div>{{ geometry.heatmap }}</div>
+      {% if geometry.sml_chart %}<div class="chart"><div class="small-title">{{ t("report.sml") }}</div>{{ geometry.sml_chart }}</div>{% endif %}
+    </div>
+    {% call fold(t("report.details")) %}
+      {% if geometry.class_heatmaps %}
       <h3>{{ t("report.class_heatmaps") }}</h3>
       <div class="grid3">{% for name, svg in geometry.class_heatmaps %}<div class="chart"><div class="small-title">{{ name }}</div>{{ svg }}</div>{% endfor %}</div>
-    {% endif %}
-    <h3>{{ t("report.width_height") }}</h3>
-    <div class="grid2"><div class="chart">{{ geometry.width_chart }}</div><div class="chart">{{ geometry.height_chart }}</div></div>
-    {{ render_table(geometry.size_stats) }}
-    <h3>{{ t("report.area_hist") }}</h3><div class="chart">{{ geometry.area_chart }}</div>
-    <h3>{{ t("report.aspect_hist") }}</h3><div class="chart">{{ geometry.aspect_chart }}</div>
-    <h3>{{ t("report.sml") }}</h3>
-    {% if geometry.sml_chart %}{% if geometry.top_note %}<p class="muted">{{ geometry.top_note }}</p>{% endif %}<div class="chart">{{ geometry.sml_chart }}</div>{% endif %}
-    {{ render_table(geometry.sml_table) }}
-    <h3>{{ t("report.position") }}</h3>{{ render_table(geometry.position_table) }}
-    <h3>{{ t("report.edges") }}</h3>{{ render_table(geometry.edges_table) }}
+      {% endif %}
+      <h3>{{ t("report.width_height") }}</h3>
+      <div class="grid2"><div class="chart">{{ geometry.width_chart }}</div><div class="chart">{{ geometry.height_chart }}</div></div>
+      {{ render_table(geometry.size_stats) }}
+      <div class="grid2"><div><h3>{{ t("report.area_hist") }}</h3><div class="chart">{{ geometry.area_chart }}</div></div>
+      <div><h3>{{ t("report.aspect_hist") }}</h3><div class="chart">{{ geometry.aspect_chart }}</div></div></div>
+      <h3>{{ t("report.sml") }}</h3>{% if geometry.top_note %}<p class="muted">{{ geometry.top_note }}</p>{% endif %}
+      {{ render_table(geometry.sml_table) }}
+      <h3>{{ t("report.position") }}</h3>{{ render_table(geometry.position_table) }}
+      <h3>{{ t("report.edges") }}</h3>{{ render_table(geometry.edges_table) }}
+    {% endcall %}
   </section>
 
   <section id="validation">
     <h2>{{ t("report.section.validation") }}</h2>
-    <h3>{{ t("report.findings") }}</h3>{{ render_table(validation.findings, (1,)) }}
-    <h3>{{ t("report.issues") }}</h3>{{ render_table(validation.issues, (2,)) }}
+    {% if validation.n_findings %}{% call fold(t("report.findings_count", count=validation.n_findings)) %}{{ render_table(validation.findings, (1,)) }}{% endcall %}
+    {% elif validation.n_bad_lines %}<p>{{ t("report.findings_bad", count=validation.n_bad_lines) }}</p>
+    {% else %}<p class="muted">{{ t("report.findings_none") }}</p>{% endif %}
+    {% if validation.n_issues %}{% call fold(t("report.issues_count", count=validation.n_issues)) %}{{ render_table(validation.issues, (2,)) }}{% endcall %}{% endif %}
   </section>
 
-  {% if leakage %}
   <section id="leakage">
     <h2>{{ t("report.section.leakage") }}</h2>
-    <p class="muted">{{ t("report.leakage_note") }}</p>
-    <h3>{{ t("report.leakage_pairs") }}</h3>
-    {{ render_table(leakage.pairs) }}
-    <h3>{{ t("report.leakage_groups") }}</h3>{{ render_table(leakage.groups, (3,)) }}
-    {% if leakage.names %}<h3>{{ t("report.same_names") }}</h3>{{ render_table(leakage.names, (0,)) }}{% endif %}
+    {% if leakage.note %}<p class="muted">{{ leakage.note }}</p>{% else %}
+    {% for line in leakage.found %}<p>{{ line }}</p>{% else %}<p class="muted">{{ t("report.leakage_none") }}</p>{% endfor %}
+    {% call fold(t("report.details")) %}
+      <p class="muted">{{ t("report.leakage_note") }}</p>
+      <h3>{{ t("report.leakage_pairs") }}</h3>{{ render_table(leakage.pairs) }}
+      <h3>{{ t("report.leakage_groups") }}</h3>{{ render_table(leakage.groups, (3,)) }}
+      {% if leakage.names %}<h3>{{ t("report.same_names") }}</h3>{{ render_table(leakage.names, (0,)) }}{% endif %}
+    {% endcall %}{% endif %}
   </section>
-  {% endif %}
 
   {% if algorithms %}
   <section id="algorithms">
     <h2>{{ t("report.section.algorithms") }}</h2>
     {{ render_table(algorithms.table) }}
-    <div class="grid2">
-      <div class="chart"><div class="small-title">{{ t("report.axis.findings") }}</div>{{ algorithms.findings_chart }}</div>
-      <div class="chart"><div class="small-title">{{ t("report.axis.seconds") }}</div>{{ algorithms.duration_chart }}</div>
-    </div>
-    {% for d in algorithms.details %}
-      <h3>{{ d.name }}</h3>
-      {% if d.summary %}<p class="muted">{% for k, v in d.summary %}{{ k }}: <b>{{ v }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
-      {% if d.chart %}<div class="grid2"><div class="chart">{{ d.chart }}</div></div>{% endif %}
-      {% for title, tbl in d.tables %}<div class="small-title" style="text-align:left">{{ title }}</div>{{ render_table(tbl) }}{% endfor %}
-    {% endfor %}
+    {% call fold(t("report.details")) %}
+      <div class="grid2">
+        <div class="chart"><div class="small-title">{{ t("report.axis.findings") }}</div>{{ algorithms.findings_chart }}</div>
+        <div class="chart"><div class="small-title">{{ t("report.axis.seconds") }}</div>{{ algorithms.duration_chart }}</div>
+      </div>
+      {% for d in algorithms.details %}
+        <h3>{{ d.name }}</h3>
+        {% if d.summary %}<p class="muted">{% for k, v in d.summary %}{{ k }}: <b>{{ v }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+        {% if d.chart %}<div class="grid2"><div class="chart">{{ d.chart }}</div></div>{% endif %}
+        {% for title, tbl in d.tables %}<div class="small-title" style="text-align:left">{{ title }}</div>{{ render_table(tbl) }}{% endfor %}
+      {% endfor %}
+    {% endcall %}
   </section>
   {% endif %}
 
-  <p class="muted" style="margin-top:48px">{{ t("report.footer") }}</p>
+  <footer>{{ t("report.footer") }}</footer>
 </main>
-</div>
+{% include "_script.html.j2" %}
 </body>
 </html>

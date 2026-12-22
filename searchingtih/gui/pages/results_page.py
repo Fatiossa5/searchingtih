@@ -9,23 +9,26 @@ command) and the detail charts.
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Callable
 
 import pandas as pd
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from searchingtih.core.advisor.diff import AnalysisDiff, diff_results
 from searchingtih.core.advisor.readiness import Readiness, compute_readiness
+from searchingtih.core.advisor.recommendation import Recommendation
 from searchingtih.gui.pages.other_pages import (MAX_TABLE_ROWS, _split_name, dataset_roots,
                                                 save_rows)
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import UiPalette, chart_theme, resolve
 from searchingtih.gui.widgets.animation import animate_tabs
-from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, EmptyState, StatCard, panel, plain_tip, truncated_text
+from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, EmptyState, FlowText, StatCard, panel, plain_tip, truncated_text
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
 from searchingtih.report import charts
 from searchingtih.report.commands import format_penalty, training_command
+from searchingtih.report.digest import DigestEntry, digest, shared
 from searchingtih.report.render import LEVEL_ICON
 
 Translate = Callable[..., str]
@@ -33,6 +36,10 @@ Translate = Callable[..., str]
 
 #: Files listed under a recommendation before "… and N more" (all of them can be exported).
 SHOWN_FILES = 10
+#: Links in the recommendations text (see ``_on_link``).
+_LINK = re.compile(r"(?P<action>reveal|copy|export):(?P<rec>[0-9]{1,6})(?::(?P<file>[0-9]{1,6}))?")
+#: Smallest height of the detail tabs' contents (px).
+TAB_MIN_PX = 400
 
 
 def _number(value: int) -> str:
@@ -117,13 +124,12 @@ class ResultsPage(QWidget):
 
     def _detail_tabs(self) -> QWidget:
         self.tabs = QTabWidget()
-        self.tabs.setMinimumHeight(440)
-        self.recommendations = QTextBrowser()
+        self.recommendations = FlowText(TAB_MIN_PX)
         self.recommendations.setOpenLinks(False)          # file links reveal / export, never navigate
         self.recommendations.anchorClicked.connect(self._on_link)
         rec_title = self.t("report.section.recommendations")
         self.recommendations.setAccessibleName(rec_title)
-        self.model = QTextBrowser()
+        self.model = FlowText(TAB_MIN_PX)
         self.model.setAccessibleName(self.t("report.section.model"))
         model_tab = QWidget()
         model_layout = QVBoxLayout(model_tab)
@@ -137,6 +143,7 @@ class ResultsPage(QWidget):
         self.command_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         self.command_text.setObjectName("muted")
         self.command_text.setWordWrap(True)
+        self.command_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         command_row.addWidget(self.command_button)
         command_row.addWidget(self.command_text, 1)
         model_layout.addLayout(command_row)
@@ -160,6 +167,9 @@ class ResultsPage(QWidget):
         self.tabs.addTab(charts_tab, self.t("report.section.geometry"))
         self.tabs.addTab(self.per_image, self.t("report.per_image"))
         self.tabs.addTab(leakage_tab, self.t("report.section.leakage"))
+        # The minimum belongs to the pages, not to the tab widget: it must be free to grow with long texts.
+        for page in (charts_tab, self.per_image, leakage_tab):
+            page.setMinimumHeight(TAB_MIN_PX)
         animate_tabs(self.tabs)
         return self.tabs
 
@@ -305,31 +315,46 @@ class ResultsPage(QWidget):
     def _recommendations_html(self, result) -> str:
         palette = self.palette
         colors = {"error": palette.warning, "warning": palette.info, "info": palette.muted}   # advice, not alarms
-        muted = palette.muted
         parts = [self._readiness_html(), self._diff_html()]
-        for index, rec in enumerate(result.recommendations):
-            sev = rec.severity.value
-            files = "".join(f"<li><a href='reveal:{index}:{n}' style='color:{palette.accent}'>"
-                            f"<code>{html.escape(f)}</code></a></li>" for n, f in enumerate(rec.files[:SHOWN_FILES]))
-            more = rec.n_files - min(len(rec.files), SHOWN_FILES)
-            actions = (f"<a href='copy:{index}' style='color:{palette.accent}'>{html.escape(self.t('gui.rec.copy_files'))}</a>"
-                       f" · <a href='export:{index}' style='color:{palette.accent}'>{html.escape(self.t('gui.rec.export_files'))}</a>"
-                       if rec.files else "")
-            parts.append(
-                f"<div style='margin:10px 0;padding:8px 12px;border-left:4px solid {colors[sev]}'>"
-                f"<b style='color:{colors[sev]}'>{LEVEL_ICON[sev]} {html.escape(self.t(f'rec.level.{sev}'))}</b> "
-                f"<b>{html.escape(self.t(rec.message_key, **rec.params))}</b><br>"
-                f"<b style='color:{palette.info}'>{html.escape(self.t('report.tip'))}</b> "
-                f"{html.escape(self.t(rec.tip_key, **rec.params))}<br>"
-                f"<span style='color:{muted}'>{html.escape(self.t('report.why'))} "
-                f"{html.escape(self.t(rec.reason_key, **rec.params))}</span>"
-                + (f"<ul>{files}</ul>" if files else "")
-                + (f"<i style='color:{muted}'>{html.escape(self.t('report.more_files', count=more))}</i><br>" if more > 0 else "")
-                + (f"<span style='font-size:12px'>{actions}</span>" if actions else "")
-                + "</div>")
+        for entry in digest(result.recommendations, self.t):
+            parts.append(self._entry_html(entry, colors[entry.severity]))
         if not result.recommendations:
             parts.append(f"<p>{html.escape(self.t('report.no_recommendations'))}</p>")
         return "".join(parts)
+
+    def _entry_html(self, entry: DigestEntry, color: str) -> str:
+        """One kind of recommendation: what was found per class/file, then the suggestion and reason once."""
+        t, palette = self.t, self.palette
+        tips = [t(rec.tip_key, **rec.params) for rec in entry.items]
+        reasons = [t(rec.reason_key, **rec.params) for rec in entry.items]
+        tip, reason = shared(tips), shared(reasons)
+        lines = []
+        for position, (index, rec) in enumerate(zip(entry.indexes, entry.items)):
+            texts = [t(rec.message_key, **rec.params), *([] if tip else [tips[position]]),
+                     *([] if reason else [reasons[position]])]
+            lines.append(f"<li>{html.escape(' '.join(texts))}{self._files_html(index, rec)}</li>")
+        common = "".join(f"<br><b style='color:{tint}'>{html.escape(t(label))}</b> "
+                         f"<span style='color:{ink}'>{html.escape(text)}</span>"
+                         for label, text, tint, ink in (("report.tip", tip, palette.info, palette.text),
+                                                        ("report.why", reason, palette.muted, palette.muted)) if text)
+        return (f"<div style='margin:12px 0;padding:8px 12px;border-left:4px solid {color}'>"
+                f"<b style='color:{color}'>{LEVEL_ICON[entry.severity]}</b> <b>{html.escape(entry.title)}</b>"
+                f" <span style='color:{palette.accent}'>· {html.escape(entry.action)}</span>"
+                f"<ul style='margin:4px 0 0 0'>{''.join(lines)}</ul>{common.removeprefix('<br>')}</div>")
+
+    def _files_html(self, index: int, rec: Recommendation) -> str:
+        """Links to the first files of a recommendation and to copy/export all of them."""
+        if not rec.files:
+            return ""
+        t, accent, muted = self.t, self.palette.accent, self.palette.muted
+        links = [f"<a href='reveal:{index}:{n}' style='color:{accent}'><code>{html.escape(name)}</code></a>"
+                 for n, name in enumerate(rec.files[:SHOWN_FILES])]
+        more = rec.n_files - len(links)
+        if more > 0:
+            links.append(f"<i style='color:{muted}'>{html.escape(t('report.more_files', count=more))}</i>")
+        links.append(f"<a href='copy:{index}' style='color:{accent}'>{html.escape(t('gui.rec.copy_files'))}</a>"
+                     f" · <a href='export:{index}' style='color:{accent}'>{html.escape(t('gui.rec.export_files'))}</a>")
+        return "".join(f"<br>{link}" for link in links)
 
     # ------------------------------------------------------------------ actions
     def _on_link(self, url: QUrl) -> None:
@@ -337,14 +362,12 @@ class ResultsPage(QWidget):
         entry = self.state.current_entry()
         if entry is None or entry.result is None:
             return
-        action, _, rest = url.toString().partition(":")
-        parts = rest.split(":")
-        try:
-            rec = entry.result.recommendations[int(parts[0])]
-        except (ValueError, IndexError):
+        link = _LINK.fullmatch(url.toString())
+        if link is None or int(link["rec"]) >= len(entry.result.recommendations):
             return
-        if action == "reveal" and len(parts) > 1 and parts[1].isdigit() and int(parts[1]) < len(rec.files):
-            path = dataset_file(entry.path, rec.files[int(parts[1])])
+        action, rec = link["action"], entry.result.recommendations[int(link["rec"])]
+        if action == "reveal" and link["file"] is not None and int(link["file"]) < len(rec.files):
+            path = dataset_file(entry.path, rec.files[int(link["file"])])
             if path is not None:
                 reveal(path)
         elif action == "copy":

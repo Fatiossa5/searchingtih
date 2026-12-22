@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ import pandas as pd
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 
+from searchingtih.core.advisor.readiness import compute_readiness
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.fileio import write_atomic
 from searchingtih.core.formats import YOLO
@@ -21,7 +22,9 @@ from searchingtih.core.models import TOTAL
 from searchingtih.core.pipeline import AnalysisResult
 from searchingtih.i18n import Translator
 from searchingtih.report import charts
-from searchingtih.report.theme import LIGHT
+from searchingtih.report.commands import format_penalty
+from searchingtih.report.digest import DigestEntry, digest, shared
+from searchingtih.report.theme import VARIABLES, theme_css, use_variables
 
 #: SVG settings applied only while serializing report charts (GUI charts are unaffected).
 _SVG_RC = {"svg.fonttype": "none", "font.family": "sans-serif"}
@@ -30,10 +33,13 @@ _SVG_RC = {"svg.fonttype": "none", "font.family": "sans-serif"}
 MAX_ROWS = 200
 MAX_FILES_PER_REC = 20
 MAX_CLASS_HEATMAPS = 6
-#: Recommendations of one kind shown in full; further ones are listed compactly under the last one.
-MAX_SAME_CODE = 3
 #: Recommendations are advice, not alarms: neutral marks instead of the error/warning signs.
 LEVEL_ICON = {"error": "◆", "warning": "◇", "info": "●"}
+
+
+def chart_markup(build: Callable[..., Any], *args: Any, **kwargs: Any) -> Markup:
+    """Draw a chart with ``build`` as inline SVG whose colors are the page's CSS variables."""
+    return Markup(use_variables(svg_markup(build(*args, theme=VARIABLES, **kwargs))))
 
 
 def svg_markup(fig) -> Markup:
@@ -46,6 +52,11 @@ def svg_markup(fig) -> Markup:
                     metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
     svg = buffer.getvalue()
     return Markup(svg[svg.find("<svg"):])
+
+
+def friendly_time(stamp: str) -> str:
+    """An ISO time in UTC as ``2026-01-31 14:05 UTC``."""
+    return f"{stamp[:16].replace('T', ' ')} UTC"
 
 
 def fmt_p(value: float) -> str | float:
@@ -106,16 +117,14 @@ class _Builder:
     # ----------------------------------------------------------------------------- sections
     def summary(self) -> dict[str, Any]:
         r = self.r
+        readiness = compute_readiness(r)
+        facts = [("images", r.dataset.num_images), ("labels", r.dataset.num_label_files),
+                 ("objects", int(r.validation.valid_mask.sum())), ("classes", r.dataset.num_classes),
+                 ("bad", r.validation.n_bad_lines)]
         return {
-            "cards": [
-                (self.t("report.card.images"), fmt_cell(r.dataset.num_images)),
-                (self.t("report.card.label_files"), fmt_cell(r.dataset.num_label_files)),
-                (self.t("report.card.objects"), fmt_cell(int(r.validation.valid_mask.sum()))),
-                (self.t("report.card.classes"), fmt_cell(r.dataset.num_classes)),
-                (self.t("report.card.bad_lines"), fmt_cell(r.validation.n_bad_lines)),
-                (self.t("report.card.dropped"), fmt_cell(len(r.validation.dropped_file_ids))),
-                (self.t("report.card.recommendations"), fmt_cell(len(r.recommendations))),
-            ],
+            "score": round(readiness.score), "level": self.t(readiness.level_key), "level_name": readiness.level,
+            "factors": [(format_penalty(f.penalty), self.t(f.key, **f.params)) for f in readiness.factors],
+            "facts": [(fmt_cell(value), self.t(f"report.facts.{name}")) for name, value in facts],
             "splits": self.table(
                 r.distribution.split_summary.reset_index().assign(
                     images=lambda d: [r.dataset.splits[s].n_images if s in r.dataset.splits else None for s in d["split"]],
@@ -142,24 +151,24 @@ class _Builder:
         return items
 
     def recommendations(self) -> list[dict[str, Any]]:
-        """Recommendations per category; beyond a few of the same kind, the rest are collapsed."""
-        groups: dict[str, list[dict[str, Any]]] = {}
-        seen: dict[str, int] = {}
-        for rec in self.r.recommendations:
-            seen[rec.code] = seen.get(rec.code, 0) + 1
-            if seen[rec.code] > MAX_SAME_CODE:
-                parent = [i for i in groups[rec.category] if i["code"] == rec.code][-1]
-                parent["similar"].append(f"{self.t(rec.message_key, **rec.params)} {self.t(rec.tip_key, **rec.params)}")
-                continue
-            groups.setdefault(rec.category, []).append({
-                "code": rec.code, "similar": [],
-                "severity": rec.severity.value, "icon": LEVEL_ICON[rec.severity.value],
-                "severity_label": self.t(f"rec.level.{rec.severity.value}"),
-                "message": self.t(rec.message_key, **rec.params), "tip": self.t(rec.tip_key, **rec.params),
-                "reason": self.t(rec.reason_key, **rec.params),
-                "files": list(rec.files[:MAX_FILES_PER_REC]), "more_files": max(0, rec.n_files - len(rec.files[:MAX_FILES_PER_REC])),
-            })
-        return [{"title": self.t(f"rec.category.{c}"), "items": items} for c, items in groups.items()]
+        """One condensed entry per kind of recommendation (see :mod:`searchingtih.report.digest`)."""
+        return [self._entry(entry) for entry in digest(self.r.recommendations, self.t)]
+
+    def _entry(self, entry: DigestEntry) -> dict[str, Any]:
+        messages = [self.t(rec.message_key, **rec.params) for rec in entry.items]
+        tips = [self.t(rec.tip_key, **rec.params) for rec in entry.items]
+        reasons = [self.t(rec.reason_key, **rec.params) for rec in entry.items]
+        tip, reason = shared(tips), shared(reasons)
+        files = list(dict.fromkeys(name for rec in entry.items for name in rec.files))
+        total = max(len(files), sum(rec.n_files for rec in entry.items))
+        shown = files[:MAX_FILES_PER_REC]
+        return {"code": entry.code, "severity": entry.severity, "icon": LEVEL_ICON[entry.severity],
+                "severity_label": self.t(f"rec.level.{entry.severity}"), "title": entry.title, "action": entry.action,
+                "chips": entry.chips, "more_chips": entry.more_chips,
+                # A text that differs per item stands with its item, a common one only once below.
+                "messages": [" ".join([message, *([] if tip else [tips[i]]), *([] if reason else [reasons[i]])])
+                             for i, message in enumerate(messages)],
+                "tip": tip, "reason": reason, "files": shown, "more_files": total - len(shown)}
 
     def model(self) -> dict[str, Any] | None:
         advice = self.r.model_advice
@@ -197,8 +206,8 @@ class _Builder:
         flagged.insert(0, "name", [self.class_name(i) for i in flagged["class_id"]])
         flagged["split"] = flagged["split"].map(lambda s: self.t(f"split.{s}"))
         result = {
-            "class_donut": svg_markup(charts.class_donut(d.class_boxes, self.names, self.splits, self.t)),
-            "class_chart": svg_markup(charts.class_distribution(d.class_boxes, self.names, self.splits, self.t)),
+            "class_donut": chart_markup(charts.class_donut, d.class_boxes, self.names, self.splits, self.t),
+            "class_chart": chart_markup(charts.class_distribution, d.class_boxes, self.names, self.splits, self.t),
             "class_table": self.table(boxes, {"name": "report.col.class",
                                               **{s: f"report.col.objects_in.{s}" for s in self.splits},
                                               "all": "report.col.objects_all",
@@ -212,20 +221,20 @@ class _Builder:
                                                 "train_pct": "report.col.train_pct", "split_pct": "report.col.split_pct",
                                                 "missing": "report.col.missing", "absent_in_train": "report.col.absent",
                                                 "flagged": "report.col.flagged"}) if len(flagged) else None,
-            "per_image_chart": svg_markup(charts.boxes_per_image(d.boxes_per_image_hist, self.splits, self.t)),
+            "per_image_chart": chart_markup(charts.boxes_per_image, d.boxes_per_image_hist, self.splits, self.t),
             "per_image_table": self.table(d.boxes_per_image.reset_index().assign(split=lambda x: x["split"].map(lambda s: self.t(f"split.{s}"))),
                                           {"split": "report.col.split", "mean": "report.col.mean", "median": "report.col.median",
                                            "p95": "report.col.p95", "max": "report.col.max"}),
         }
         if not d.cooccurrence.empty and len(d.cooccurrence) > 1:
-            result["cooccurrence_chart"] = svg_markup(charts.cooccurrence(d.cooccurrence, self.names, self.t))
+            result["cooccurrence_chart"] = chart_markup(charts.cooccurrence, d.cooccurrence, self.names, self.t)
         return result
 
     def geometry(self) -> dict[str, Any]:
         g = self.r.geometry
         names_col = lambda frame: frame.assign(name=[self.class_name(i) for i in frame.index])
         top_classes = g.size_buckets.sort_values("n", ascending=False).index[:MAX_CLASS_HEATMAPS]
-        heatmaps = [(self.class_name(int(c)), svg_markup(charts.center_heatmap(g.class_heatmaps[int(c)], self.t, size=2.4)))
+        heatmaps = [(self.class_name(int(c)), chart_markup(charts.center_heatmap, g.class_heatmaps[int(c)], self.t, size=2.4))
                     for c in top_classes if int(c) in g.class_heatmaps]
         width, height = g.histograms["width"], g.histograms["height"]
         stats = g.size_stats.reset_index()
@@ -236,21 +245,21 @@ class _Builder:
         aspect = g.histograms["aspect"]
         opts = self.r.config.geometry
         return {
-            "heatmap": svg_markup(charts.center_heatmap(g.heatmap, self.t)),
+            "heatmap": chart_markup(charts.center_heatmap, g.heatmap, self.t),
             "class_heatmaps": heatmaps,
-            "width_chart": svg_markup(charts.linear_histogram(width.counts, width.edges, self.t("report.axis.width_norm"), self.t)),
-            "height_chart": svg_markup(charts.linear_histogram(height.counts, height.edges, self.t("report.axis.height_norm"), self.t)),
+            "width_chart": chart_markup(charts.linear_histogram, width.counts, width.edges, self.t("report.axis.width_norm"), self.t),
+            "height_chart": chart_markup(charts.linear_histogram, height.counts, height.edges, self.t("report.axis.height_norm"), self.t),
             "size_stats": self.table(stats, {"name": "report.col.class", "metric": "report.col.metric",
                                              "count": "report.col.objects", "mean": "report.col.mean",
                                              "p5": "report.col.p5", "median": "report.col.median",
                                              "p95": "report.col.p95", "max": "report.col.max"}),
             "top_note": self.t("report.top_note", count=charts.MAX_BARS, total=len(g.train_size_buckets))
             if len(g.train_size_buckets) > charts.MAX_BARS else "",
-            "area_chart": svg_markup(charts.log_histogram(area.counts, area.edges, self.t("report.axis.area_px"), self.t,
-                                                    reference_lines=(opts.small_area_px, opts.medium_area_px))),
-            "aspect_chart": svg_markup(charts.log_histogram(aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
-                                                      reference_lines=(1.0,))),
-            "sml_chart": svg_markup(charts.size_buckets(g.train_size_buckets, self.names, self.t)) if len(g.train_size_buckets) else None,
+            "area_chart": chart_markup(charts.log_histogram, area.counts, area.edges, self.t("report.axis.area_px"), self.t,
+                                                    reference_lines=(opts.small_area_px, opts.medium_area_px)),
+            "aspect_chart": chart_markup(charts.log_histogram, aspect.counts, aspect.edges, self.t("report.axis.aspect"), self.t,
+                                                      reference_lines=(1.0,)),
+            "sml_chart": chart_markup(charts.size_buckets, g.train_size_buckets, self.names, self.t) if len(g.train_size_buckets) else None,
             "sml_table": self.table(names_col(g.train_size_buckets), {
                 "name": "report.col.class", "n": "report.col.objects", "small_pct": "report.size.small_pct",
                 "medium_pct": "report.size.medium_pct", "large_pct": "report.size.large_pct", "tiny": "report.col.tiny"}),
@@ -270,12 +279,13 @@ class _Builder:
         findings["message"] = [self.t(f"issue.{c}", related_line=rl if rl is not pd.NA else "", value=val,
                                       class_id=cid) for c, rl, val, cid in
                                zip(findings["code"].astype(str), findings["related_line"], findings["value"], findings["class_id"])]
-        findings["severity_label"] = findings["severity"].astype(str).map(lambda s: self.t(f"severity.{s}"))
+        findings["severity_label"] = findings["severity"].astype(str).map(lambda s: self.t(f"rec.level.{s}"))
         issues = pd.DataFrame([{"severity": self.t(f"rec.level.{i.severity.value}"),
                                 "split": self.t(f"split.{i.split}") if i.split else "", "file": i.file or "",
                                 "line": i.line or "", "message": self.issue_text(i)}
                                for i in sorted(self.r.issues, key=lambda i: -i.severity.rank)])
         return {
+            "n_findings": len(findings), "n_issues": len(issues), "n_bad_lines": v.n_bad_lines,
             "findings": self.table(findings, {"severity_label": "report.col.severity", "file": "report.col.file",
                                               "line": "report.col.line", "message": "report.col.message"}),
             "issues": self.table(issues, {"severity": "report.col.severity", "split": "report.col.split",
@@ -283,10 +293,16 @@ class _Builder:
                                           "message": "report.col.message"}) if len(issues) else None,
         }
 
-    def leakage(self) -> dict[str, Any] | None:
+    def _listed_files(self, code: str) -> int:
+        """Files named by the recommendations of one kind (the same number as in the to-do list)."""
+        return sum(rec.n_files for rec in self.r.recommendations if rec.code == code)
+
+    def leakage(self) -> dict[str, Any]:
         leak = self.r.leakage
         if leak is None:
-            return None
+            return {"note": self.t("report.leakage_off")}
+        if len(self.splits) < 2:
+            return {"note": self.t("report.leakage_single")}
         pairs = leak.pairs.assign(level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
                                   a=lambda f: f["a"].map(lambda s: self.t(f"split.{s}")),
                                   b=lambda f: f["b"].map(lambda s: self.t(f"split.{s}")))
@@ -294,6 +310,9 @@ class _Builder:
             level=lambda f: f["level"].map(lambda l: self.t(f"report.level.{l}")),
             split=lambda f: f["split"].map(lambda s: self.t(f"split.{s}")))
         return {
+            "found": [self.t(key, count=count) for key, count in (
+                ("report.leakage_found", self._listed_files("remove_leakage_exact")),
+                ("report.leakage_similar", self._listed_files("review_leakage_coarse"))) if count],
             "pairs": self.table(pairs, {"level": "report.col.level", "a": "report.col.split_a", "b": "report.col.split_b",
                                         "files": "report.col.files", "high_confidence": "report.col.high_conf",
                                         "b_pct": "report.col.b_pct"}),
@@ -312,7 +331,7 @@ class _Builder:
         for res in results:
             name = self.t(f"algo.{res.algorithm}.name")
             status = self.t(f"error.{res.error}", **res.error_params) if res.error else ""
-            rows.append({"name": name, "desc": self.t(f"algo.{res.algorithm}.desc"), "findings": res.n_findings,
+            rows.append({"name": name, "findings": res.n_findings,
                          "finding": self.t(f"algo.{res.algorithm}.finding"), "duration": res.duration_s,
                          "sampled": self.t("report.sampled", used=res.n_used, total=res.sampled_from) if res.sampled_from else "",
                          "status": status})
@@ -323,12 +342,12 @@ class _Builder:
                 details.append(self._algorithm_detail(res, name))
         table = pd.DataFrame(rows)
         return {
-            "table": self.table(table, {"name": "report.col.algorithm", "desc": "report.col.description",
+            "table": self.table(table, {"name": "report.col.algorithm",
                                         "findings": "report.col.findings", "finding": "report.col.finding_meaning",
                                         "duration": "report.col.duration", "sampled": "report.col.sampled",
                                         "status": "report.col.status"}),
-            "findings_chart": svg_markup(charts.algorithm_bars(labels, findings, self.t("report.axis.findings"), self.t)),
-            "duration_chart": svg_markup(charts.algorithm_bars(labels, durations, self.t("report.axis.seconds"), self.t)),
+            "findings_chart": chart_markup(charts.algorithm_bars, labels, findings, self.t("report.axis.findings"), self.t),
+            "duration_chart": chart_markup(charts.algorithm_bars, labels, durations, self.t("report.axis.seconds"), self.t),
             "details": details,
         }
 
@@ -346,9 +365,9 @@ class _Builder:
             if table_name != "points":
                 detail["tables"].append((self.t(f"report.algo_table.{table_name}"), self.table(frame, columns, 50)))
         if res.algorithm == "kmeans":
-            detail["chart"] = svg_markup(charts.anchors_scatter(res.tables["anchors"], self.t))
+            detail["chart"] = chart_markup(charts.anchors_scatter, res.tables["anchors"], self.t)
         elif "points" in res.tables:
-            detail["chart"] = svg_markup(charts.embedding_scatter(res.tables["points"], self.splits, self.t))
+            detail["chart"] = chart_markup(charts.embedding_scatter, res.tables["points"], self.splits, self.t)
         detail["summary"] = [(self.t(f"report.algo_summary.{k}"),
                               self.t("report.yes" if v else "report.no") if k == "ood_tested" else fmt_cell(v, 3))
                              for k, v in res.summary.items()]
@@ -367,12 +386,12 @@ def render_html(result: AnalysisResult, language: str = "tr") -> str:
     template = environment().get_template("report.html.j2")
     return template.render(
         t=builder.t, lang=builder.tr.language, dataset=result.dataset.name,
-        created=result.created_at, version=result.tool_version,
+        created=friendly_time(result.created_at), version=result.tool_version,
         assumptions=builder.assumptions(), summary=builder.summary(),
         recommendations=builder.recommendations(), model=builder.model(),
         distribution=builder.distribution(), geometry=builder.geometry(),
         validation=builder.validation(), leakage=builder.leakage(), algorithms=builder.algorithms(),
-        theme=LIGHT,
+        theme_css=Markup(theme_css()),
     )
 
 

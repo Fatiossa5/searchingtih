@@ -213,11 +213,12 @@ Running without arguments opens the app (if PySide6 is not installed the help te
 - **Background analysis:** the analysis runs in a separate process, so the window stays smooth even on large
   datasets; that process also writes the result cache. With **Continue in background** on the
   analysis animation (or with the animation switched off in Settings) the window stays usable; progress is shown
-  in the top bar and in the history row. When it finishes, a banner ("Show results") stays until closed; if the
+  in the top bar and in the history row. When it finishes, a short notice ("Show results") slides in at the top right; if the
   window is in the background the taskbar alerts. `Esc` cancels the analysis.
 - **Algorithm selection:** each algorithm is a card; clicking anywhere on a card selects or deselects it and
   shows its parameters. The card says when the algorithm helps and what one of its findings means; an algorithm
-  whose package is not installed shows the install command.
+  whose package is not installed shows the install command. Cards, parameters and the **Start Analysis** button fit
+  on one screen; in a small window the button stays fixed at the bottom.
 - **Tables:** right-click a findings table for **Copy row**, **Copy file path**, **Show in folder**. The Validation
   page has a search over file names/descriptions and filters by finding code, severity and split; every filtered
   row can be exported as CSV or as a file list (`.txt`, one file per line).
@@ -225,11 +226,11 @@ Running without arguments opens the app (if PySide6 is not installed the help te
   box sizes, size groups, edge/position statistics, an object-centre heatmap and its validation findings in one
   window.
 - **Settings:** every analysis setting (checks, thresholds, algorithms, loading/saving a JSON settings file) is in
-  one place, the **Algorithms** page. The Settings dialog (`Ctrl+,`) only holds interface preferences: theme
-  (light / dark / system; also the sun–moon–screen switch in the top bar, in a narrow window only here), language, show the animation in the middle during an analysis (when off, the analysis
-  runs in the background right away) and reduce animations. Changes apply as soon as they are made; there is no
-  OK button. On Windows the window title bar takes the colors of the chosen theme too. The design
-  of the theme change is in `docs/ARAYUZ.txt`.
+  one place, the **Algorithms** page. The Settings panel (`Ctrl+,`) slides in from the right and only holds interface preferences: theme
+  (light / dark / system; also the sun–moon–screen switch in the top bar), language, show the animation in the middle
+  during an analysis (when off, the analysis runs in the background right away) and reduce animations. Changes apply as soon as they are made; there is no
+  OK button. On Windows the window title bar takes the colors of the chosen theme too. The colors,
+  sizes and animations of the interface are in `docs/ARAYUZ.md`.
 
 Keyboard shortcuts:
 

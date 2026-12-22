@@ -319,7 +319,6 @@ def test_cancelled_retry_of_a_failed_dataset_keeps_its_error(make_window, small:
 def test_system_theme_change_also_recolors_the_open_settings_dialog(make_window, small: Path, monkeypatch) -> None:
     """The operating system switches its color scheme while the settings are open: the dialog follows."""
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication
 
     from searchingtih.gui import theme
 
@@ -329,7 +328,7 @@ def test_system_theme_change_also_recolors_the_open_settings_dialog(make_window,
     names: list[str] = []
 
     def switch() -> None:
-        dialog = QApplication.activeModalWidget()
+        dialog = window._settings_dialog
         window._on_system_scheme()
         names.extend([window.palette_.name, dialog.palette.name])
         dialog.accept()

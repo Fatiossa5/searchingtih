@@ -15,11 +15,10 @@ from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 from shiboken6 import isValid
 
-from searchingtih.gui.widgets.animation import reduced_motion
+from searchingtih.gui.widgets.animation import bezier, reduced_motion
 from searchingtih.gui.widgets.common import charts_pending
-from searchingtih.gui.widgets.theme_switch import bezier
 
-#: Duration of the fade (ms) and its curve below: the values of docs/ARAYUZ.txt.
+#: Duration of the fade (ms) and its curve below: the values of docs/ARAYUZ.md.
 FADE_MS = 550
 #: Corner radius of the opening left for a live widget (px).
 LIVE_RADIUS_PX = 12
@@ -103,6 +102,8 @@ class LookTransition(QObject):
         begins; ``live`` widgets are not covered during the fade.
         """
         self._step, self._live, self._on_fade = step, list(live), on_fade
+        for cover in self._covers:
+            cover.raise_()                       # above everything that was rebuilt
         if not self.active:
             self.finish()
             return

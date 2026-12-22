@@ -14,17 +14,18 @@ from collections.abc import Callable
 
 import pandas as pd
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from searchingtih.core.advisor.diff import AnalysisDiff, diff_results
-from searchingtih.core.advisor.readiness import Readiness, compute_readiness
+from searchingtih.core.advisor.readiness import Readiness, compute_readiness, whole_points
 from searchingtih.core.advisor.recommendation import Recommendation
 from searchingtih.gui.pages.other_pages import (MAX_TABLE_ROWS, _split_name, dataset_roots,
                                                 save_rows)
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import UiPalette, chart_theme, resolve
 from searchingtih.gui.widgets.animation import animate_tabs
-from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, EmptyState, FlowText, StatCard, panel, plain_tip, truncated_text
+from searchingtih.gui.widgets.common import ChartView, DataTable, EmptyState, FlowText, StatCard, panel, plain_tip, truncated_text
+from searchingtih.gui.widgets.gauges import BarList, DonutRow, Gauge, ShareStrip, Slice, TerminalLine, class_slices
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
 from searchingtih.report import charts
 from searchingtih.report.commands import format_penalty, training_command
@@ -38,6 +39,8 @@ Translate = Callable[..., str]
 SHOWN_FILES = 10
 #: Links in the recommendations text (see ``_on_link``).
 _LINK = re.compile(r"(?P<action>reveal|copy|export):(?P<rec>[0-9]{1,6})(?::(?P<file>[0-9]{1,6}))?")
+#: Classes with a bar of their own, and reasons shown beside the readiness ring.
+MAX_BARS, SHOWN_REASONS = 15, 3
 #: Smallest height of the detail tabs' contents (px).
 TAB_MIN_PX = 400
 
@@ -48,7 +51,7 @@ def _number(value: int) -> str:
 
 def level_color(palette: UiPalette, level: str) -> str:
     """Color of a readiness level."""
-    return {"ready": palette.accent, "almost": palette.info, "needs_work": palette.warning}.get(level, palette.error)
+    return {"ready": palette.accent_text, "almost": palette.info, "needs_work": palette.warning}.get(level, palette.error)
 
 
 def _signed(value: float) -> str:
@@ -68,9 +71,9 @@ class ResultsPage(QWidget):
         self.palette = resolve(state.theme)
         self.charts = chart_theme(self.palette)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 4, 24, 20)
         layout.setSpacing(14)
-        self.empty = EmptyState(t)
+        self.empty = EmptyState(t, resolve(state.theme))
         self.empty.load_requested.connect(self.load_requested)
         self.empty.start_requested.connect(self.start_requested)
         layout.addWidget(self.empty)
@@ -82,7 +85,6 @@ class ResultsPage(QWidget):
         layout.addLayout(row)
         frame, inner, _ = panel(t("gui.dashboard.results"))
         self.results_table = DataTable()
-        self.results_table.setMinimumHeight(170)
         self.results_table.set_context(t)
         self.results_table.setAccessibleName(t("gui.dashboard.results"))
         inner.addWidget(self.results_table)
@@ -93,33 +95,66 @@ class ResultsPage(QWidget):
 
     # ------------------------------------------------------------------ panels
     def _summary_panel(self) -> QWidget:
-        frame, layout, _ = panel(self.t("gui.dashboard.summary"))
-        cards = QHBoxLayout()
-        (self.card_ready, self.card_images, self.card_labels, self.card_objects, self.card_classes, self.card_bad,
-         self.card_recs) = (StatCard() for _ in range(7))
-        for card in (self.card_ready, self.card_images, self.card_labels, self.card_objects, self.card_classes, self.card_bad,
-                     self.card_recs):
-            cards.addWidget(card)
-        layout.addLayout(cards)
-        return frame
+        """Readiness ring with its level and object sizes; beside it the counts."""
+        body = QWidget()
+        row = QHBoxLayout(body)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        frame, layout, _ = panel(self.t("gui.card.readiness"))
+        hero = QHBoxLayout()
+        hero.setSpacing(20)
+        self.gauge = Gauge(self.palette)
+        self.level = QLabel()
+        self.level.setObjectName("gaugeLevel")
+        self.level.setWordWrap(True)
+        self.reasons = QLabel()
+        self.reasons.setObjectName("muted")
+        self.reasons.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
+        self.reasons.setWordWrap(True)
+        self.size_strip = ShareStrip(self.palette)
+        self.size_legend = QLabel()
+        self.size_legend.setObjectName("muted")
+        self.size_legend.setWordWrap(True)
+        texts = QVBoxLayout()
+        texts.setSpacing(6)
+        texts.addStretch(1)
+        for widget in (self.level, self.reasons, self.size_strip, self.size_legend):
+            texts.addWidget(widget)
+        texts.addStretch(1)
+        hero.addWidget(self.gauge)
+        hero.addLayout(texts, 1)
+        layout.addLayout(hero)
+        row.addWidget(frame, 1)
+        cards = QGridLayout()
+        cards.setSpacing(12)
+        (self.card_images, self.card_labels, self.card_objects, self.card_classes, self.card_bad,
+         self.card_recs) = (StatCard() for _ in range(6))
+        for index, card in enumerate((self.card_images, self.card_labels, self.card_objects, self.card_classes,
+                                      self.card_bad, self.card_recs)):
+            cards.addWidget(card, index // 3, index % 3)
+        row.addLayout(cards, 1)
+        return body
 
     def _distribution_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.class_distribution"))
         self.class_tabs = QTabWidget()
-        self.class_donut = DonutView(self.t("gui.dashboard.no_result"))
-        self.class_chart = ChartView(self.t("gui.dashboard.no_result"))
+        self.class_donut = DonutRow(self.palette, self._percent)
+        self.class_bars = BarList(self.palette)
         self.class_tabs.addTab(self.class_donut, self.t("gui.results.share_donut"))
-        self.class_tabs.addTab(self.class_chart, self.t("gui.results.count_bars"))
+        self.class_tabs.addTab(self.class_bars, self.t("gui.results.count_bars"))
         animate_tabs(self.class_tabs)
         layout.addWidget(self.class_tabs, 1)
         return frame
 
     def _algorithm_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.comparison"))
-        self.findings_chart = ChartView(self.t("gui.dashboard.no_result"))
-        self.duration_chart = ChartView("")
-        layout.addWidget(self.findings_chart, 1)
-        layout.addWidget(self.duration_chart, 1)
+        self.findings_bars, self.duration_bars = BarList(self.palette), BarList(self.palette)
+        for title, bars in (("report.axis.findings", self.findings_bars), ("report.axis.seconds", self.duration_bars)):
+            label = QLabel(self.t(title))
+            label.setObjectName("muted")
+            layout.addWidget(label)
+            layout.addWidget(bars)
+        layout.addStretch(1)
         return frame
 
     def _detail_tabs(self) -> QWidget:
@@ -139,13 +174,9 @@ class ResultsPage(QWidget):
         self.command_button = QPushButton(self.t("gui.model.copy_command"))
         self.command_button.setToolTip(self.t("gui.model.copy_command_tip"))
         self.command_button.clicked.connect(self._copy_command)
-        self.command_text = QLabel()
-        self.command_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
-        self.command_text.setObjectName("muted")
-        self.command_text.setWordWrap(True)
-        self.command_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        command_row.addWidget(self.command_button)
+        self.command_text = TerminalLine()
         command_row.addWidget(self.command_text, 1)
+        command_row.addWidget(self.command_button)
         model_layout.addLayout(command_row)
         self.heatmap, self.sizes, self.per_image = ChartView(), ChartView(), ChartView()
         charts_tab = QWidget()
@@ -194,33 +225,59 @@ class ResultsPage(QWidget):
     def _show_empty(self) -> None:
         t = self.t
         self._readiness, self._diff = None, None
-        for card, key in ((self.card_ready, "gui.card.readiness"), (self.card_images, "gui.card.images"),
-                          (self.card_labels, "gui.card.label_files"),
-                          (self.card_objects, "gui.card.objects"),
-                          (self.card_classes, "gui.card.classes"), (self.card_bad, "gui.card.bad_lines"),
-                          (self.card_recs, "gui.card.recommendations")):
+        self.gauge.set_score(None)
+        self.gauge.setToolTip("")
+        self.reasons.setToolTip("")
+        self.level.setText("")
+        self.reasons.setText(t("gui.dashboard.no_result"))
+        self._show_sizes([])
+        for card, key in ((self.card_images, "gui.card.images"), (self.card_labels, "gui.card.label_files"),
+                          (self.card_objects, "gui.card.objects"), (self.card_classes, "gui.card.classes"),
+                          (self.card_bad, "gui.card.bad_lines"), (self.card_recs, "gui.card.recommendations")):
             card.set(t(key), "–")
         empty = f"<p style='color:{self.palette.muted}'>{html.escape(t('gui.dashboard.no_result'))}</p>"
         self.recommendations.setHtml(empty)
         self.model.setHtml(empty)
-        for chart in (self.class_donut, self.class_chart, self.findings_chart, self.heatmap, self.sizes, self.per_image):
-            chart.set_placeholder(t("gui.dashboard.no_result"))
-        self.duration_chart.set_placeholder("")
+        for figure in (self.class_donut, self.class_bars, self.findings_bars, self.heatmap, self.sizes, self.per_image):
+            figure.set_placeholder(t("gui.dashboard.no_result"))
+        self.duration_bars.set_placeholder("")
         self.results_table.fill([], [])
         self.leakage.fill([], [])
         self.leakage_note.setText("")
         self.command_text.setText("")
         self.command_button.setEnabled(False)
-        self.card_ready.setToolTip("")
+
+    def _percent(self, value: float) -> str:
+        """Whole percent; a decimal where rounding would claim 'none' or 'all'."""
+        whole = round(value)
+        if whole in (0, 100) and 0 < value < 100:
+            return self.t("gui.status.percent", value=f"{min(99.9, max(0.1, value)):.1f}")
+        return self.t("gui.status.percent", value=whole)
+
+    def _show_sizes(self, slices: list[Slice]) -> None:
+        self.size_strip.setVisible(bool(slices))
+        self.size_legend.setVisible(bool(slices))
+        self.size_strip.set_slices(slices)
+        self.size_legend.setText("   ".join(f"<span style='color:{s.color}'>●</span> {html.escape(s.label)} "
+                                            f"{self._percent(s.value)}"
+                                            for s in slices))
 
     def _show_summary(self, result) -> None:
         t = self.t
         readiness = self._readiness
-        self.card_ready.set_count(t("gui.card.readiness"), int(round(readiness.score)),
-                                  lambda v: t("gui.card.readiness_value", score=v))
-        self.card_ready.value.setStyleSheet(f"color:{level_color(self.palette, readiness.level)}")
-        self.card_ready.setToolTip(plain_tip("\n".join([t(readiness.level_key)] + [
-            f"−{format_penalty(f.penalty)}: {t(f.key, **f.params)}" for f in readiness.factors])))
+        self.gauge.set_score(whole_points(readiness.score))
+        self.level.setText(t(readiness.level_key))
+        self.level.setStyleSheet(f"color:{level_color(self.palette, readiness.level)}")
+        factors = [f"−{format_penalty(f.penalty)}  {t(f.key, **f.params)}" for f in readiness.factors]
+        more = [t("gui.results.more_reasons", count=len(factors) - SHOWN_REASONS)] if len(factors) > SHOWN_REASONS else []
+        self.reasons.setText("\n".join(factors[:SHOWN_REASONS] + more))
+        for widget in (self.gauge, self.reasons):
+            widget.setToolTip(plain_tip("\n".join([t(readiness.level_key), *factors])))
+        buckets = result.geometry.overall["train_size_buckets"]
+        steps = self.charts.sequential
+        self._show_sizes([Slice(t(f"report.size.{name}"), float(buckets[f"{name}_pct"]), color)
+                          for name, color in zip(("small", "medium", "large"), (steps[3], steps[6], steps[9]))]
+                         if buckets["n"] else [])
         boxes = int(result.distribution.split_summary["boxes"].sum())
         images = result.dataset.num_images
         if images is None:                       # no image folder, or the file-name check is off
@@ -233,22 +290,30 @@ class ResultsPage(QWidget):
         self.card_bad.set_count(t("gui.card.bad_lines"), result.validation.n_bad_lines, _number)
         self.card_recs.set_count(t("gui.card.recommendations"), len(result.recommendations))
         class_boxes, names, splits = result.distribution.class_boxes, result.dataset.class_names, list(result.dataset.splits)
-        self.class_donut.set_donuts(
-            lambda columns: charts.class_donut(class_boxes, names, splits, t, self.charts, columns), len(splits))
-        self.class_chart.set_chart(lambda: charts.class_distribution(class_boxes, names, splits, t, self.charts))
+        slices = class_slices(class_boxes, names, splits, self.charts.categorical, self.charts.axis,
+                              lambda count: f"{t('report.other')} ({count})")
+        self.class_donut.set_donuts([(_split_name(t, split), _number(int(sum(s.value for s in slices[split]))), slices[split])
+                                     for split in splits])
+        totals = class_boxes[splits].sum(axis=1).sort_values(ascending=False, kind="stable")
+        def counts(classes) -> str:
+            return " / ".join(_number(int(class_boxes.loc[classes, split].sum())) for split in splits)
+
+        rows = [(names[c] if c < len(names) else str(c), float(v), counts([c])) for c, v in totals.head(MAX_BARS).items()]
+        if len(totals) > MAX_BARS:
+            rest = totals.iloc[MAX_BARS:]
+            rows.append((f"{t('report.other')} ({len(rest)})", float(rest.sum()), counts(list(rest.index))))
+        self.class_bars.set_rows(rows, " / ".join(_split_name(t, split) for split in splits))
 
     def _show_algorithms(self, result) -> None:
         t = self.t
         algos = result.algorithms
-        names = [t(f"algo.{a.algorithm}.name") for a in algos]
         if algos:
-            self.findings_chart.set_chart(lambda: charts.algorithm_bars(names, [a.n_findings for a in algos],
-                                                                         t("report.axis.findings"), t, self.charts))
-            self.duration_chart.set_chart(lambda: charts.algorithm_bars(names, [round(a.duration_s, 2) for a in algos],
-                                                                         t("report.axis.seconds"), t, self.charts))
+            names = [t(f"algo.{a.algorithm}.name") for a in algos]
+            self.findings_bars.set_rows([(n, a.n_findings, "–" if a.error else _number(a.n_findings)) for n, a in zip(names, algos)])
+            self.duration_bars.set_rows([(n, a.duration_s, f"{a.duration_s:.2f}") for n, a in zip(names, algos)])
         else:
-            self.findings_chart.set_placeholder(t("gui.dashboard.no_algorithms"))
-            self.duration_chart.set_placeholder("")
+            self.findings_bars.set_placeholder(t("gui.dashboard.no_algorithms"))
+            self.duration_bars.set_placeholder("")
         rows = [[t(f"algo.{a.algorithm}.name"), a.n_findings, t(f"algo.{a.algorithm}.finding"),
                  round(a.duration_s, 2),
                  t(f"error.{a.error}", **a.error_params) if a.error else t("gui.dashboard.ok")]
@@ -256,6 +321,7 @@ class ResultsPage(QWidget):
         self.results_table.fill([t("report.col.algorithm"), t("report.col.findings"),
                                  t("report.col.finding_meaning"), t("report.col.duration"),
                                  t("report.col.status")], rows)
+        self.results_table.show_all_rows()
 
     def _show_details(self, result) -> None:
         t = self.t
@@ -290,7 +356,7 @@ class ResultsPage(QWidget):
                           f"<span style='color:{self.palette.muted}'>(−{format_penalty(f.penalty)})</span></li>"
                           for f in readiness.factors)
         return (f"<div style='margin:4px 0 12px 0'><span style='font-size:20px;font-weight:700;color:{color}'>"
-                f"{html.escape(self.t('gui.card.readiness_value', score=int(round(readiness.score))))}</span> "
+                f"{html.escape(self.t('gui.card.readiness_value', score=whole_points(readiness.score)))}</span> "
                 f"<b style='color:{color}'>{html.escape(self.t(readiness.level_key))}</b><br>"
                 f"<span style='color:{self.palette.muted}'>{html.escape(self.t('gui.readiness.explain'))}</span>"
                 + (f"<ul>{factors}</ul>" if factors else "") + "</div>")
@@ -300,11 +366,11 @@ class ResultsPage(QWidget):
         if diff is None:
             return ""
         t, muted = self.t, self.palette.muted
+        old, new = whole_points(diff.score.old), whole_points(diff.score.new)
         lines = [t("gui.diff.counts", images=_signed(diff.label_files.delta), objects=_signed(diff.boxes.delta),
                    classes=_signed(diff.classes.delta), bad=_signed(diff.bad_lines.delta)),
                  t("gui.diff.recommendations", resolved=len(diff.resolved), added=len(diff.added)),
-                 t("gui.diff.score", old=int(round(diff.score.old)), new=int(round(diff.score.new)),
-                   delta=_signed(round(diff.score.delta)))]
+                 t("gui.diff.score", old=old, new=new, delta=_signed(new - old))]
         resolved = "".join(f"<li>✔ {html.escape(t(r.message_key, **r.params))}</li>" for r in diff.resolved)
         added = "".join(f"<li>✚ {html.escape(t(r.message_key, **r.params))}</li>" for r in diff.added)
         return (f"<div style='margin:4px 0 12px 0;padding:8px 12px;border-left:4px solid {self.palette.info}'>"
@@ -339,14 +405,14 @@ class ResultsPage(QWidget):
                                                         ("report.why", reason, palette.muted, palette.muted)) if text)
         return (f"<div style='margin:12px 0;padding:8px 12px;border-left:4px solid {color}'>"
                 f"<b style='color:{color}'>{LEVEL_ICON[entry.severity]}</b> <b>{html.escape(entry.title)}</b>"
-                f" <span style='color:{palette.accent}'>· {html.escape(entry.action)}</span>"
+                f" <span style='color:{palette.accent_text}'>· {html.escape(entry.action)}</span>"
                 f"<ul style='margin:4px 0 0 0'>{''.join(lines)}</ul>{common.removeprefix('<br>')}</div>")
 
     def _files_html(self, index: int, rec: Recommendation) -> str:
         """Links to the first files of a recommendation and to copy/export all of them."""
         if not rec.files:
             return ""
-        t, accent, muted = self.t, self.palette.accent, self.palette.muted
+        t, accent, muted = self.t, self.palette.accent_text, self.palette.muted
         links = [f"<a href='reveal:{index}:{n}' style='color:{accent}'><code>{html.escape(name)}</code></a>"
                  for n, name in enumerate(rec.files[:SHOWN_FILES])]
         more = rec.n_files - len(links)

@@ -21,6 +21,7 @@ from searchingtih.gui.pages.tools_panels import SplitPanel
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import resolve
 from searchingtih.gui.widgets.common import DataTable, EmptyState, FlowText, panel
+from searchingtih.gui.widgets.gauges import TerminalLine
 from searchingtih.gui.widgets.files import copy_text
 from searchingtih.report.commands import training_command
 
@@ -39,9 +40,9 @@ class BasicPage(QWidget):
         self.state, self.t = state, t
         self.palette = resolve(state.theme)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 4, 24, 20)
         layout.setSpacing(14)
-        self.empty = EmptyState(t)
+        self.empty = EmptyState(t, resolve(state.theme))
         self.empty.load_requested.connect(self.load_requested)
         self.empty.start_requested.connect(self.start_requested)
         layout.addWidget(self.empty)
@@ -54,13 +55,9 @@ class BasicPage(QWidget):
         self.command_button = QPushButton(t("gui.model.copy_command"))
         self.command_button.setToolTip(t("gui.model.copy_command_tip"))
         self.command_button.clicked.connect(self._copy_command)
-        self.command_text = QLabel()
-        self.command_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
-        self.command_text.setObjectName("muted")
-        self.command_text.setWordWrap(True)
-        self.command_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        command_row.addWidget(self.command_button)
+        self.command_text = TerminalLine()
         command_row.addWidget(self.command_text, 1)
+        command_row.addWidget(self.command_button)
         inner.addLayout(command_row)
         layout.addWidget(frame)
 

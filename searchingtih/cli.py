@@ -183,11 +183,11 @@ def _analyze(args: argparse.Namespace) -> int:
 
 def _print_readiness(t: Translator, result) -> None:
     """Readiness score, level and its main reasons."""
-    from searchingtih.core.advisor.readiness import compute_readiness
+    from searchingtih.core.advisor.readiness import compute_readiness, whole_points
     from searchingtih.report.commands import format_penalty
 
     readiness = compute_readiness(result)
-    _print(t.t("cli.readiness", score=round(readiness.score), level=t.t(readiness.level_key)))
+    _print(t.t("cli.readiness", score=whole_points(readiness.score), level=t.t(readiness.level_key)))
     for factor in readiness.factors:
         _print(f"  −{format_penalty(factor.penalty)}  {t.t(factor.key, **factor.params)}")
 

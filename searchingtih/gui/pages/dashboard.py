@@ -1,4 +1,4 @@
-"""'Algorithms' page: every analysis setting in one place — algorithm cards and their parameters,
+"""'Algorithms' page (one screen without scrolling, docs/ARAYUZ.md section 2): every analysis setting in one place — algorithm cards and their parameters,
 dataset/training information, checks and thresholds, settings-file import/export — and the start button.
 
 Results are shown on the separate 'Results' page (results_page.py) after the analysis. Interface
@@ -12,8 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QPushButton, QSpinBox,
-                               QDoubleSpinBox, QWidget)
+from PySide6.QtWidgets import (QBoxLayout, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from searchingtih.core.algorithms import get_algorithm, list_algorithms
 from searchingtih.core.config import AnalysisConfig, load_config, save_config
@@ -31,6 +31,8 @@ Translate = Callable[..., str]
 #: Narrowest page (px) with four cards per row / with the three settings panels side by side; below it
 #: the cards go two per row and the panels below each other, so the page never scrolls sideways.
 WIDE_CARDS_PX, WIDE_PANELS_PX = 880, 900
+#: Height shares of the cards and of the panels (1.7 : 1.15), and the longest dataset name in the dock (px).
+CARDS_STRETCH, PANELS_STRETCH, DOCK_NAME_PX = 34, 23, 420
 
 
 class DashboardPage(QWidget):
@@ -47,48 +49,77 @@ class DashboardPage(QWidget):
         known = {a.id for a in list_algorithms()}
         enabled = [a for a in state.config.algorithms.enabled if a in known]
         self._focused = enabled[0] if enabled else "kmeans"
-        root = QGridLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setHorizontalSpacing(14)
-        root.setVerticalSpacing(14)
-        root.addWidget(self._selection_panel(), 0, 0)
-        root.setRowStretch(1, 1)
+        self.palette = resolve(state.theme)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 4, 24, 8)
+        root.setSpacing(10)
+        root.addLayout(self._cards_section(), CARDS_STRETCH)
+        root.addLayout(self._panels_section(), PANELS_STRETCH)
+        self.dock = self._dock()
         state.current_changed.connect(self.refresh)
+        state.config_changed.connect(self._show_selection)
         self.refresh()
 
-    # ------------------------------------------------------------------ panels
-    def _selection_panel(self) -> QWidget:
-        frame, layout, _ = panel(self.t("gui.dashboard.selection"))
+    # ------------------------------------------------------------------ sections
+    def _cards_section(self) -> QGridLayout:
         self._cards_grid = grid = QGridLayout()
-        grid.setSpacing(10)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(3)              # the cards bring the room for their shadow themselves
         self._cards: list[AlgorithmCard] = []
         enabled = set(self.state.config.algorithms.enabled)
         for index, algorithm in enumerate(list_algorithms()):
-            card = AlgorithmCard(algorithm, self.t, algorithm.id in enabled)
+            card = AlgorithmCard(algorithm, self.t, algorithm.id in enabled, self.palette)
             card.toggled.connect(self._on_toggle)
             card.focused.connect(self._on_focus)
             grid.addWidget(card, index // 4, index % 4)
             self._cards.append(card)
-        layout.addLayout(grid)
+        return grid
 
-        self._panels_row = params_row = QHBoxLayout()
+    def _panels_section(self) -> QHBoxLayout:
+        self._panels_row = row = QHBoxLayout()
+        row.setSpacing(10)
         params_box, params_layout, _ = panel(self.t("gui.dashboard.parameters"))
         self.param_form = ParamForm(self.t)
         self.param_form.changed.connect(self._on_params)
         params_layout.addWidget(self.param_form)
         params_layout.addStretch(1)
-        params_row.addWidget(params_box, 1)
-        params_row.addWidget(self._global_settings(), 1)
-        params_row.addWidget(self._analysis_settings(), 1)
-        layout.addLayout(params_row)
+        self._panels = (params_box, self._global_settings(), self._analysis_settings())
+        for box, stretch in zip(self._panels, (4, 4, 5)):           # 1 : 1 : 1.25
+            box.layout().setSpacing(6)
+            row.addWidget(box, stretch)
         self._on_focus(self._focused)
+        return row
 
+    def _dock(self) -> QWidget:
+        """The bar at the bottom: what will be analysed, and the button that starts it."""
+        dock = QWidget()
+        dock.setObjectName("dock")
+        outer = QVBoxLayout(dock)
+        outer.setContentsMargins(24, 2, 24, 14)
+        plate = QFrame()
+        plate.setObjectName("panel")
+        row = QHBoxLayout(plate)
+        row.setContentsMargins(18, 9, 10, 9)
+        self.dock_name = QLabel()
+        self.dock_name.setTextFormat(Qt.TextFormat.PlainText)        # names come from the data
+        self.dock_name.setObjectName("sectionTitle")
+        self.dock_info = QLabel()
+        self.dock_info.setObjectName("muted")
         self.start_button = QPushButton(self.t("gui.dashboard.start"))
         self.start_button.setToolTip(self.t("gui.shortcut.start"))
         self.start_button.setObjectName("primary")
+        self.start_button.setMinimumWidth(190)
+        self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(self.start_requested)
-        layout.addWidget(self.start_button)
-        return frame
+        row.addWidget(self.dock_name)
+        row.addWidget(self.dock_info, 1)
+        row.addWidget(self.start_button)
+        outer.addWidget(plate)
+        return dock
+
+    def parts(self) -> list[QWidget]:
+        """What enters one after the other when the page opens."""
+        return [*self._cards, *self._panels]
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -143,8 +174,7 @@ class DashboardPage(QWidget):
         """Checks and thresholds (formerly in the Settings dialog) and settings-file import/export."""
         box, layout, _ = panel(self.t("gui.settings.group.analysis"))
         config = self.state.config
-        palette = resolve(self.state.theme)
-        self.check_images, self.run_leakage = ToggleSwitch(palette), ToggleSwitch(palette)
+        self.check_images, self.run_leakage = ToggleSwitch(self.palette), ToggleSwitch(self.palette)
         self.check_images.setChecked(config.load.check_image_names)
         self.run_leakage.setChecked(config.run_leakage)
         self.check_images.setAccessibleName(self.t("gui.settings.check_images"))
@@ -259,4 +289,11 @@ class DashboardPage(QWidget):
 
     # ------------------------------------------------------------------ view
     def refresh(self) -> None:
-        self.start_button.setEnabled(self.state.current_entry() is not None and not self._running)
+        entry = self.state.current_entry()
+        self.start_button.setEnabled(entry is not None and not self._running)
+        name = self.t("gui.dock.no_dataset") if entry is None else entry.name
+        self.dock_name.setText(self.dock_name.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, DOCK_NAME_PX))
+        self._show_selection()
+
+    def _show_selection(self) -> None:
+        self.dock_info.setText(self.t("gui.dock.selected", count=len(self._selection().enabled)))

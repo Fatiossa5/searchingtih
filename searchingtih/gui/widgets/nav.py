@@ -1,32 +1,36 @@
-"""Top navigation tabs with a sliding underline, and an animated on/off switch."""
+"""Page tabs with a sliding pill, and an animated on/off switch (docs/ARAYUZ.md, section 3)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal,
+from PySide6.QtCore import (QEvent, QObject, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal,
                             QVariantAnimation)
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QPushButton, QWidget
 
-from searchingtih.gui.theme import UiPalette
-from searchingtih.gui.widgets.animation import DURATION_MS, reduced_motion
+from searchingtih.gui.theme import UiPalette, mix_color
+from searchingtih.gui.widgets.animation import ease, reduced_motion
 
-#: Height of the underline under the selected tab (px).
-INDICATOR_PX = 3
-#: Slide of a toggle switch's knob (ms).
-TOGGLE_MS = 160
+#: Room around the tabs inside their rounded plate (px), and the pill's slide (ms).
+PILL_INSET_PX, PILL_MS = 5, 500
+#: Toggle switch: size, knob diameter and its slide (ms).
+SWITCH, KNOB_PX, TOGGLE_MS = QSize(44, 26), 20, 400
 
 
-class NavBar(QWidget):
+class NavBar(QFrame):
     """A row of checkable tab buttons; ``selected(index)`` is emitted when the user picks one."""
 
     selected = Signal(int)
 
     def __init__(self, labels: Sequence[str]) -> None:
         super().__init__()
+        self.setObjectName("navBar")
+        self.indicator = QFrame(self)              # first child: below the buttons
+        self.indicator.setObjectName("navIndicator")
+        self.indicator.hide()
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, INDICATOR_PX + 2)
+        layout.setContentsMargins(PILL_INSET_PX, PILL_INSET_PX, PILL_INSET_PX, PILL_INSET_PX)
         layout.setSpacing(2)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
@@ -39,18 +43,15 @@ class NavBar(QWidget):
             button.installEventFilter(self)
             self.group.addButton(button, index)
             layout.addWidget(button)
-        self.indicator = QFrame(self)
-        self.indicator.setObjectName("navIndicator")
-        self.indicator.hide()
         self._slide = QPropertyAnimation(self.indicator, b"geometry", self)
-        self._slide.setDuration(DURATION_MS)
-        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.setDuration(PILL_MS)
+        self._slide.setEasingCurve(ease())
 
     def button(self, index: int) -> QAbstractButton | None:
         return self.group.button(index)
 
     def set_current(self, index: int, animate: bool = True) -> None:
-        """Check tab ``index`` and move the underline under it."""
+        """Check tab ``index`` and move the pill below it."""
         button = self.group.button(index)
         if button is None:
             return
@@ -61,8 +62,7 @@ class NavBar(QWidget):
         button = self.group.checkedButton()
         if button is None:
             return None
-        geometry = button.geometry()
-        return QRect(geometry.left() + 10, self.height() - INDICATOR_PX - 1, geometry.width() - 20, INDICATOR_PX)
+        return button.geometry()
 
     def _move_indicator(self, animate: bool) -> None:
         target = self._target()
@@ -95,12 +95,12 @@ class ToggleSwitch(QAbstractButton):
         self._position = 0.0
         self._anim = QVariantAnimation(self)        # one animation, restarted on every toggle
         self._anim.setDuration(TOGGLE_MS)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setEasingCurve(ease())
         self._anim.valueChanged.connect(self._on_value)
         self.toggled.connect(self._animate)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
-        return QSize(42, 24)
+        return SWITCH
 
     def setChecked(self, checked: bool) -> None:  # noqa: N802 - Qt API
         """Programmatic change: jump to the new state (a click animates)."""
@@ -126,19 +126,19 @@ class ToggleSwitch(QAbstractButton):
         palette = self.palette_
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        track = QRectF(1, 2, self.width() - 2, self.height() - 4)
-        off, on = QColor(palette.border), QColor(palette.accent)
-        p = self._position
-        color = QColor(int(off.red() + (on.red() - off.red()) * p), int(off.green() + (on.green() - off.green()) * p),
-                       int(off.blue() + (on.blue() - off.blue()) * p))
-        if not self.isEnabled():
-            color.setAlpha(110)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
+        if not self.isEnabled():
+            painter.setOpacity(0.5)
+        track = QRectF(self.rect())
+        painter.setBrush(QColor(mix_color(palette.border, palette.accent, self._position)))
         painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
-        knob = track.height() - 6
-        x = track.left() + 3 + (track.width() - knob - 6) * p
-        painter.setPen(QPen(QColor(palette.indicator), 0.8))     # visible on the light theme's pale track
-        painter.setBrush(QColor("#ffffff"))
-        painter.drawEllipse(QRectF(x, track.top() + 3, knob, knob))
-        painter.end()
+        gap = (track.height() - KNOB_PX) / 2
+        left = gap + self._position * (track.width() - KNOB_PX - 2 * gap)
+        painter.setBrush(QColor(0, 0, 0, 40))                          # the knob's soft shadow
+        painter.drawEllipse(QRectF(left, gap + 1.5, KNOB_PX, KNOB_PX))
+        painter.setBrush(QColor(palette.toast_text))
+        painter.drawEllipse(QRectF(left, gap, KNOB_PX, KNOB_PX))
+        if self.hasFocus():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(palette.accent_text), 1.5))
+            painter.drawRoundedRect(track.adjusted(1, 1, -1, -1), track.height() / 2 - 1, track.height() / 2 - 1)

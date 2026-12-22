@@ -273,26 +273,28 @@ def test_overlay_spins_then_shows_done_and_fades_out(app) -> None:
     window.close()
 
 
-def test_donuts_wrap_into_rows_when_narrow(app) -> None:
+def test_report_donuts_wrap_and_page_donuts_shrink(app) -> None:
     import pandas as pd
 
     from searchingtih.report import charts
     from searchingtih.report.theme import DARK
-    from searchingtih.gui.widgets.common import DONUT_MIN_PX, DonutView
+    from searchingtih.gui.theme import DARK_UI
+    from searchingtih.gui.widgets.gauges import DonutRow, class_slices
 
     boxes = pd.DataFrame({"train": [50, 30], "valid": [5, 3], "test": [6, 2]}, index=[0, 1])
     splits = ["train", "valid", "test"]
     figure = charts.class_donut(boxes, ["a", "b"], splits, lambda k, **p: k, DARK, columns=1)
     visible = [ax for ax in figure.axes if ax.get_visible()]
     assert len(visible) == 3 and len({round(ax.get_position().x0, 3) for ax in visible}) == 1   # one column
-    view = DonutView()
-    view.resize(DONUT_MIN_PX + 20, 400)
-    view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, lambda k, **p: k, DARK, columns), 3)
-    view._relayout()                              # drawn when shown; the view is never shown here
-    assert view._columns == 1
-    view.resize(DONUT_MIN_PX * 3 + 10, 400)
-    view._relayout()
-    assert view._columns == 3
+    view = DonutRow(DARK_UI)
+    slices = class_slices(boxes, ["a", "b"], splits, ["#111111", "#222222"], "#999999", str)
+    view.set_donuts([(split, "1", slices[split]) for split in splits])
+    view.resize(view.minimumSizeHint())
+    view.show()
+    app.processEvents()
+    edges = [(donut.geometry().left(), donut.geometry().right()) for donut in view.donuts]
+    assert all(right < left for (_, right), (left, _) in zip(edges, edges[1:])) and view.minimumSizeHint().width() < 700
+    view.hide()
 
 
 def test_overlay_restarted_during_fade_out_becomes_fully_opaque_and_takes_keys(app) -> None:

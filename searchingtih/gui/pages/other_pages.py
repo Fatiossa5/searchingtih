@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLin
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.gui.logs import LOG_FILE
 from searchingtih.gui.state import AppState
-from searchingtih.gui.theme import resolve
-from searchingtih.gui.widgets.common import DataTable, EmptyState, panel, truncated_text
+from searchingtih.gui.theme import UiPalette, resolve
+from searchingtih.gui.widgets.common import DataTable, EmptyState, FloatingIcon, panel, truncated_text
 from searchingtih.i18n import SUPPORTED_LANGUAGES
 
 Translate = Callable[..., str]
@@ -40,12 +40,13 @@ class Welcome(QWidget):
 
     load_requested = Signal()
 
-    def __init__(self, t: Translate) -> None:
+    def __init__(self, t: Translate, palette: UiPalette) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(40, 60, 40, 40)
         layout.setSpacing(14)
         layout.addStretch(1)
+        layout.addWidget(FloatingIcon(palette, "folder", 76), 0, Qt.AlignmentFlag.AlignCenter)
         title = QLabel(t("gui.welcome.title"))
         title.setObjectName("welcomeTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -83,8 +84,8 @@ class DatasetsPage(QWidget):
         self.state, self.t = state, t
         self.palette = resolve(state.theme)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        self.welcome = Welcome(t)
+        layout.setContentsMargins(24, 4, 24, 20)
+        self.welcome = Welcome(t, self.palette)
         self.welcome.load_requested.connect(self.add_requested)
         layout.addWidget(self.welcome)
         frame, inner, _ = panel(t("gui.datasets.title"))
@@ -170,9 +171,9 @@ class ValidationPage(QWidget):
         super().__init__()
         self.state, self.t = state, t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 4, 24, 20)
         layout.setSpacing(14)
-        self.empty = EmptyState(t)
+        self.empty = EmptyState(t, resolve(state.theme))
         self.empty.load_requested.connect(self.load_requested)
         self.empty.start_requested.connect(self.start_requested)
         layout.addWidget(self.empty)
@@ -346,7 +347,7 @@ class ReportsPage(QWidget):
         super().__init__()
         self.state, self.t = state, t
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 4, 24, 20)
         frame, inner, _ = panel(t("gui.reports.title"))
         note = QLabel(t("gui.reports.note"))
         note.setWordWrap(True)

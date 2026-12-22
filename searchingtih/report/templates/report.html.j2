@@ -21,11 +21,11 @@
   {% include "_theme_switch.html.j2" %}
 </div></header>
 <main>
-  <section id="summary">
+  <section id="summary" style="--d:0">
     <h1>{{ dataset }}</h1>
     <div class="meta">{{ created }} · Searchingtih {{ version }}</div>
     <div class="box hero">
-      <svg class="ring" viewBox="0 0 36 36" role="img" aria-label="{{ t("report.readiness") }}: {{ summary.score }}/100"><circle class="track" cx="18" cy="18" r="15.9"/>{% if summary.score %}<circle class="value" cx="18" cy="18" r="15.9" pathLength="100" stroke-dasharray="{{ summary.score }} 100" transform="rotate(-90 18 18)"/>{% endif %}<text x="18" y="21.5">{{ summary.score }}</text></svg>
+      <svg class="gw" viewBox="0 0 124 124" role="img" aria-label="{{ t("report.readiness") }}: {{ summary.score }}/100"><circle class="trk" cx="62" cy="62" r="54"/>{% if summary.score %}<circle class="g" cx="62" cy="62" r="54" stroke-dasharray="{{ 339.3 if summary.score == 100 else [339.3 * summary.score / 100 - 14, 0.1]|max|round(1) }} 339.3" stroke-dashoffset="{{ 0 if summary.score == 100 else -7 }}" transform="rotate(-90 62 62)"/>{% endif %}<text x="62" y="73">{{ summary.score }}</text></svg>
       <div>
         <div class="muted">{{ t("report.readiness") }}</div>
         <div class="level">{{ summary.level }}</div>
@@ -41,7 +41,7 @@
     {% endcall %}
   </section>
 
-  <section id="recommendations">
+  <section id="recommendations" style="--d:1">
     <h2>{{ t("report.todo") }}</h2>
     {% if recommendations %}
     <div class="legend"><span><i class="dot error"></i>{{ t("rec.level.error") }}</span><span><i class="dot warning"></i>{{ t("rec.level.warning") }}</span><span><i class="dot info"></i>{{ t("rec.level.info") }}</span></div>
@@ -63,7 +63,7 @@
     {% else %}<p class="muted">{{ t("report.no_recommendations") }}</p>{% endif %}
   </section>
 
-  <section id="model">
+  <section id="model" style="--d:2">
     <h2>{{ t("report.section.model") }}</h2>
     {% if model %}
     <div class="box">
@@ -74,7 +74,7 @@
     {% else %}<p class="muted">{{ t("report.none") }}</p>{% endif %}
   </section>
 
-  <section id="distribution">
+  <section id="distribution" style="--d:3">
     <h2>{{ t("report.section.distribution") }}</h2>
     <div class="chart">{{ distribution.class_donut }}</div>
     {% call fold(t("report.details")) %}
@@ -90,7 +90,7 @@
     {% endcall %}
   </section>
 
-  <section id="geometry">
+  <section id="geometry" style="--d:4">
     <h2>{{ t("report.section.geometry") }}</h2>
     <div class="grid2">
       <div class="chart"><div class="small-title">{{ t("report.heatmap") }}</div>{{ geometry.heatmap }}</div>
@@ -113,7 +113,7 @@
     {% endcall %}
   </section>
 
-  <section id="validation">
+  <section id="validation" style="--d:5">
     <h2>{{ t("report.section.validation") }}</h2>
     {% if validation.n_findings %}{% call fold(t("report.findings_count", count=validation.n_findings)) %}{{ render_table(validation.findings, (1,)) }}{% endcall %}
     {% elif validation.n_bad_lines %}<p>{{ t("report.findings_bad", count=validation.n_bad_lines) }}</p>
@@ -121,7 +121,7 @@
     {% if validation.n_issues %}{% call fold(t("report.issues_count", count=validation.n_issues)) %}{{ render_table(validation.issues, (2,)) }}{% endcall %}{% endif %}
   </section>
 
-  <section id="leakage">
+  <section id="leakage" style="--d:5">
     <h2>{{ t("report.section.leakage") }}</h2>
     {% if leakage.note %}<p class="muted">{{ leakage.note }}</p>{% else %}
     {% for line in leakage.found %}<p>{{ line }}</p>{% else %}<p class="muted">{{ t("report.leakage_none") }}</p>{% endfor %}
@@ -134,7 +134,7 @@
   </section>
 
   {% if algorithms %}
-  <section id="algorithms">
+  <section id="algorithms" style="--d:5">
     <h2>{{ t("report.section.algorithms") }}</h2>
     {{ render_table(algorithms.table) }}
     {% call fold(t("report.details")) %}

@@ -13,7 +13,7 @@ import pandas as pd
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 
-from searchingtih.core.advisor.readiness import compute_readiness
+from searchingtih.core.advisor.readiness import compute_readiness, whole_points
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.fileio import write_atomic
 from searchingtih.core.formats import YOLO
@@ -122,7 +122,7 @@ class _Builder:
                  ("objects", int(r.validation.valid_mask.sum())), ("classes", r.dataset.num_classes),
                  ("bad", r.validation.n_bad_lines)]
         return {
-            "score": round(readiness.score), "level": self.t(readiness.level_key), "level_name": readiness.level,
+            "score": whole_points(readiness.score), "level": self.t(readiness.level_key), "level_name": readiness.level,
             "factors": [(format_penalty(f.penalty), self.t(f.key, **f.params)) for f in readiness.factors],
             "facts": [(fmt_cell(value), self.t(f"report.facts.{name}")) for name, value in facts],
             "splits": self.table(

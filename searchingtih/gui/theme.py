@@ -1,4 +1,4 @@
-"""Interface themes: dark, light or follow the operating system.
+"""Interface themes: dark, light or follow the operating system. Colors: ``docs/ARAYUZ.md`` (section 1).
 
 ``theme.qss`` is a template: ``@token@`` placeholders are filled from a :class:`UiPalette`, and
 ``@ASSETS@`` with the shipped assets folder. Charts use the matching ``report.theme`` palette.
@@ -60,25 +60,39 @@ class UiPalette:
     warning: str
     info: str
     pending: str         # status dot of a dataset that has no result yet
+    accent_text: str     # accent-colored text and links (darker / lighter than the accent: readable)
+    track: str           # empty part of rings and bars
+    amber: str           # readiness gauge, suspicious cells of the scan
+    side_text: str       # left panel: text, rows, selected row
+    side_muted: str      # small texts there
+    side_card: str
+    side_on: str
+    toast: str           # the same dark surface in both themes, with ``toast_text`` on it
+    toast_text: str
+    shadow: str          # soft shadow below a raised card (RGBA hex)
 
 
 DARK_UI = UiPalette(
-    name="dark", page="#08090b", bar="#050607", line="#16191d", sidebar="#0b0d10", panel="#0f1216",
-    panel_border="#1b1f25", field="#0b0e11", field_alt="#0f1317", border="#262c33", card_border="#22272e",
-    button="#14181d", text="#e6e8eb", text_strong="#f2f4f6", text_soft="#c3c9cf", muted="#8b939c",
-    disabled="#59616a", accent="#3bc4db", accent_hover="#58d0e3", accent_ink="#041014", accent_soft="#10303a",
-    accent_bg="#0f1a1e", hover_bg="#10141a", hover_border="#2a7d8c", indicator="#3a424b",
-    primary_off_bg="#1d4a52", primary_off_text="#5d7f86", note_bg="#2a2410", backdrop="#b0050607", arrow="",
-    error="#ec6263", warning="#e0a326", info="#3b8eea", pending="#6b737c")
+    name="dark", page="#0b1817", bar="#0b1817", line="#1f3a38", sidebar="#08130f", panel="#132726",
+    panel_border="#1f3a38", field="#0f2120", field_alt="#132726", border="#2b4d4a", card_border="#1f3a38",
+    button="#132726", text="#e4f3f0", text_strong="#e4f3f0", text_soft="#e4f3f0", muted="#8ba9a5",
+    disabled="#56736f", accent="#16a89b", accent_hover="#4fd8c8", accent_ink="#04211e", accent_soft="#183634",
+    accent_bg="#183634", hover_bg="#0f2120", hover_border="#16a89b", indicator="#2b4d4a",
+    primary_off_bg="#21403d", primary_off_text="#8ba9a5", note_bg="#183634", backdrop="#b80a2422", arrow="",
+    error="#f08080", warning="#f0a03a", info="#6aabf1", pending="#56736f", accent_text="#4fd8c8", track="#21403d",
+    amber="#f0a03a", side_text="#dff3f0", side_muted="#8ba9a5", side_card="#102524", side_on="#173b38", toast="#0f2f2d",
+    toast_text="#ffffff", shadow="#59000000")
 
 LIGHT_UI = UiPalette(
-    name="light", page="#f3f5f7", bar="#ffffff", line="#e2e6ea", sidebar="#fbfcfd", panel="#ffffff",
-    panel_border="#e1e5e9", field="#ffffff", field_alt="#f6f8fa", border="#cfd5db", card_border="#dde2e7",
-    button="#f6f8fa", text="#1d2329", text_strong="#0e1317", text_soft="#3b444d", muted="#69737d",
-    disabled="#a3abb3", accent="#1594aa", accent_hover="#1aa7bf", accent_ink="#ffffff", accent_soft="#d6f0f5",
-    accent_bg="#e9f7fa", hover_bg="#eef2f5", hover_border="#7fc6d3", indicator="#aeb6be",
-    primary_off_bg="#b9dfe6", primary_off_text="#ffffff", note_bg="#fff3d1", backdrop="#a0e9edf1",
-    arrow="_light", error="#c62828", warning="#8a5a00", info="#1f62d0", pending="#7b858f")
+    name="light", page="#e9f2f1", bar="#e9f2f1", line="#d3e3e1", sidebar="#d3e6e3", panel="#ffffff",
+    panel_border="#d3e3e1", field="#f7fbfa", field_alt="#ffffff", border="#c3d6d3", card_border="#d3e3e1",
+    button="#ffffff", text="#12302f", text_strong="#12302f", text_soft="#12302f", muted="#5d7977",
+    disabled="#9db3b0", accent="#0e9488", accent_hover="#0b766d", accent_ink="#ffffff", accent_soft="#e1f4f1",
+    accent_bg="#e1f4f1", hover_bg="#f7fbfa", hover_border="#0e9488", indicator="#c3d6d3",
+    primary_off_bg="#e6efee", primary_off_text="#5d7977", note_bg="#e1f4f1", backdrop="#b80a2422",
+    arrow="_light", error="#c62828", warning="#8a5a00", info="#1f62d0", pending="#9db3b0", accent_text="#0b766d",
+    track="#e6efee", amber="#e08a1e", side_text="#12302f", side_muted="#42605d", side_card="#e8f3f1", side_on="#f6fbfa", toast="#0f2f2d",
+    toast_text="#ffffff", shadow="#590f4640")
 
 
 def system_is_dark() -> bool:

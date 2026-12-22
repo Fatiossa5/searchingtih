@@ -18,13 +18,14 @@ from typing import Any
 import shiboken6
 from PySide6.QtCore import QLibraryInfo, QSettings, QSize, QStandardPaths, Qt, QTimer, QTranslator
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from searchingtih.core.advisor.readiness import compute_readiness
+from searchingtih.core.advisor.readiness import compute_readiness, whole_points
 from searchingtih.core.cache import ResultCache
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.core.progress import STAGES
 from searchingtih.gui.pictures import app_icon, asset
 from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
@@ -37,13 +38,14 @@ from searchingtih.gui.settings_dialog import SettingsDialog
 from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui import titlebar
 from searchingtih.gui.theme import THEMES, mixed, resolve, stylesheet
-from searchingtih.gui.widgets.animation import fade_in, set_reduced_motion
+from searchingtih.gui.widgets.animation import enter, set_reduced_motion
 from searchingtih.gui.widgets.theme_fade import LookTransition
 from searchingtih.gui.widgets.theme_switch import ThemeSwitch
-from searchingtih.gui.widgets.common import plain_tip
+from searchingtih.gui.widgets.common import DockedArea, plain_tip
 from searchingtih.gui.widgets.files import copy_text, reveal
 from searchingtih.gui.widgets.nav import NavBar
 from searchingtih.gui.widgets.overlay import AnalysisOverlay
+from searchingtih.gui.widgets.toast import Toast
 from searchingtih.gui.widgets.view_state import capture, restore
 from searchingtih.gui.widgets.wheel_guard import guard_wheel
 from searchingtih.gui.worker import AnalysisRunner
@@ -57,15 +59,23 @@ NAV = (("datasets", "gui.nav.datasets"), ("basic", "gui.nav.basic"), ("validatio
        ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
-#: Width of the analysed-datasets sidebar and height of the logo in the top bar (px).
-SIDEBAR_PX = 250
-LOGO_PX = 34
+#: Width of the analysed-datasets sidebar and height of the logo above it (px).
+SIDEBAR_PX = 272
+LOGO_PX = 40
 LOGO_RADIUS_PX = 7
 #: Room in a sidebar row taken by the status dot and margins (name is elided to the rest) and by the list margins.
-HISTORY_TEXT_INSET_PX = 70
-HISTORY_ROW_INSET_PX = 20
-#: Narrowest window that shows the theme switch in the top bar (px).
-THEME_SWITCH_MIN_PX = 1320
+HISTORY_TEXT_INSET_PX = 92
+HISTORY_ROW_INSET_PX = 0
+#: Margins and borders of a history card in theme.qss, top and bottom together (px).
+HISTORY_FRAME_PX = 11
+#: Longest path in a message (px).
+TOAST_PATH_PX = 320
+#: Side margin of the top bar and the pages (px).
+MARGIN_PX = 24
+#: Status messages that also slide in: the outcome of something the user just did.
+TOASTS = frozenset({"gui.status.copied_path", "gui.status.copied_files", "gui.status.copied_command",
+                    "gui.status.report_written", "gui.status.export_written", "gui.status.split_written",
+                    "gui.status.drop_folders_only", "gui.status.already_running", "gui.status.cannot_remove_running"})
 #: Keyboard shortcuts (action → key sequence; shown in tooltips).
 SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "cancel": "Esc"}
 
@@ -105,10 +115,15 @@ def _rounded(picture: QPixmap, radius: float, ratio: float) -> QPixmap:
 
 
 def _scrolled(widget: QWidget) -> QScrollArea:
+    """The page in a scroll area; a page's ``dock`` stays fixed at the bottom."""
     widget.setObjectName("page")
-    area = QScrollArea()
+    dock = getattr(widget, "dock", None)
+    area = QScrollArea() if dock is None else DockedArea(dock)
     area.setWidgetResizable(True)
     area.setWidget(widget)
+    if dock is not None:                    # Tab reaches the bar after everything on the page
+        fields = [w for w in widget.findChildren(QWidget) if w.focusPolicy() & Qt.FocusPolicy.TabFocus]
+        QWidget.setTabOrder(fields[-1], dock.findChild(QPushButton))
     return area
 
 
@@ -121,7 +136,7 @@ def summary_of(result: AnalysisResult) -> dict:
     return {"analyzed_at": datetime.now().astimezone().isoformat(timespec="minutes"),
             **({} if result.dataset.num_images is None else {"images": int(result.dataset.num_images)}),
             "labels": int(result.dataset.num_label_files), "classes": int(result.dataset.num_classes),
-            "errors": int(result.n_errors), "score": float(round(compute_readiness(result).score, 1))}
+            "errors": int(result.n_errors), "score": float(compute_readiness(result).score)}
 
 
 class MainWindow(QMainWindow):
@@ -215,7 +230,7 @@ class MainWindow(QMainWindow):
         window and ``others`` instead of parts of the interface changing one after the other."""
         if self._transition is not None:
             self._transition.finish()              # quick successive choices: the last one wins
-        transition = LookTransition([self, *others], self)
+        transition = LookTransition([self, *(w for w in others if w.isWindow())], self)
         self._transition = transition if transition.active else None
         old, old_theme = self.palette_, self.state.theme
         view = self._view()
@@ -249,7 +264,7 @@ class MainWindow(QMainWindow):
         return {"pages": [capture(self.pages.widget(i)) for i in range(self.pages.count())],
                 "compare": self.compare_page.view(), "check": self.validation_page.predictions.outcome(),
                 "split": self.basic_page.split_panel.suggestion,
-                "focus": None if focus is None or not self.isAncestorOf(focus)
+                "focus": None if focus is None or self._settings_dialog is not None or not self.isAncestorOf(focus)
                 else "switch" if self.theme_switch.isAncestorOf(focus) else "page"}
 
     def _restore_view(self, view: dict[str, Any]) -> None:
@@ -297,7 +312,8 @@ class MainWindow(QMainWindow):
             self.shortcuts[name] = shortcut
         for index in range(len(NAV)):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self)
-            shortcut.activated.connect(lambda i=index: self._go(i))
+            shortcut.activated.connect(lambda i=index: self.overlay.mode == "hidden" and self._go(i))
+            self.shortcuts[f"page{index + 1}"] = shortcut
 
     def _build(self) -> None:
         self._shutdown_pages()
@@ -306,16 +322,13 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Searchingtih — {self.t('app.tagline')}")
         root = QWidget()
         root.setObjectName("root")
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        outer.addWidget(self._top_bar())
-        body = QHBoxLayout()
+        body = QHBoxLayout(root)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         body.addWidget(self._sidebar())
         column = QVBoxLayout()
         column.setSpacing(0)
-        column.addWidget(self._banner())
+        column.addWidget(self._top_bar())
         self.pages = QStackedWidget()
         self.dashboard = DashboardPage(self.state, self.t)
         self.dashboard.start_requested.connect(self.start_analysis)
@@ -346,15 +359,20 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(_scrolled(page))
         column.addWidget(self.pages, 1)
         body.addLayout(column, 1)
-        outer.addLayout(body, 1)
-        outer.addWidget(self._status_bar())
         guard_wheel(root)
         self.setCentralWidget(root)
-        self._show_banner()       # not earlier: a visible widget without a parent is a window of its own
+        self.toast = Toast(root, self.t("gui.common.close"))
+        self.toast.top = self.top_bar.sizeHint().height() + 4       # below the buttons of the top bar
+        self.toast.action.clicked.connect(lambda: (self._go(NAV_INDEX["results"]), self._close_banner()))
+        self.toast.close_button.clicked.connect(self._close_banner)
+        self.toast.on_timeout = self._close_banner
+        self.toast.wheel_target = lambda: self.pages.currentWidget().verticalScrollBar()
+        self._show_banner(animate=False)
         self._fit_top_bar(self.width())
         self.overlay = AnalysisOverlay(root, self.palette_, self.t("gui.status.cancel"),
                                        lambda value: self.t("gui.status.percent", value=value),
-                                       self.t("gui.overlay.background"))
+                                       self.t("gui.overlay.background"),
+                                       [(stage, self.t(f"stage.{stage}")) for stage in STAGES])
         self.overlay.cancel_requested.connect(self.runner.cancel)
         self.overlay.background_requested.connect(self._to_background)
         self._go(self._page_index)
@@ -367,7 +385,7 @@ class MainWindow(QMainWindow):
                 entry = self._running_entry
                 self.overlay.show_running(self.t("gui.overlay.running", name=entry.name if entry else ""),
                                           self._progress[0])
-                self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]))
+                self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]), self._progress[1])
 
     def _translate_qt(self, language: str) -> None:
         """Texts Qt itself shows (context menus, file and message dialogs) in the interface language."""
@@ -376,12 +394,7 @@ class MainWindow(QMainWindow):
         if self._qt_translator.load(f"qtbase_{language}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
             app.installTranslator(self._qt_translator)
 
-    def _top_bar(self) -> QWidget:
-        bar = QWidget()
-        bar.setObjectName("topBar")
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(18, 6, 14, 0)
-        layout.setSpacing(10)
+    def _logo(self) -> QLabel:
         logo = QLabel()
         picture = asset("logo.png")
         if picture.isNull():
@@ -392,21 +405,34 @@ class MainWindow(QMainWindow):
             picture = picture.scaledToHeight(int(LOGO_PX * ratio), Qt.TransformationMode.SmoothTransformation)
             logo.setPixmap(_rounded(picture, LOGO_RADIUS_PX * ratio, ratio))   # the logo's dark plate as a badge
         logo.setAccessibleName("Searchingtih")
-        logo.setContentsMargins(0, 0, 0, 6)
-        layout.addWidget(logo)
-        layout.addSpacing(18)
+        logo.setContentsMargins(18, 0, 0, 10)
+        return logo
+
+    def _top_bar(self) -> QWidget:
+        """Tabs on the left; theme switch and buttons on the right, below the tabs when there is no room."""
+        self.top_bar = bar = QWidget()
+        bar.setObjectName("topBar")
+        self._top_grid = grid = QGridLayout(bar)
+        grid.setContentsMargins(MARGIN_PX, 14, MARGIN_PX, 12)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(1, 1)
         self.nav = NavBar([self.t(key) for _, key in NAV])
         self.nav.selected.connect(self._go)
         for index in range(len(NAV)):
             button = self.nav.button(index)
             if button is not None:
                 button.setToolTip(f"Ctrl+{index + 1}")
-        layout.addWidget(self.nav, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addStretch(1)
-        # Progress of an analysis running in the background (the overlay's circle shows it otherwise).
+        grid.addWidget(self.nav, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._actions = actions = QWidget()
+        layout = QHBoxLayout(actions)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        # Progress of an analysis running in the background (the analysis window shows it otherwise).
         self.top_progress = QProgressBar()
         self.top_progress.setRange(0, 100)
-        self.top_progress.setFixedWidth(140)
+        self.top_progress.setFixedWidth(110)
+        self.top_progress.setTextVisible(False)
         self.top_progress.setAccessibleName(self.t("gui.status.working"))
         self.top_progress.setVisible(False)
         layout.addWidget(self.top_progress, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -419,25 +445,31 @@ class MainWindow(QMainWindow):
                                     ("gui.top.settings", self._open_settings_later, "settings")):
             button = QPushButton(self.t(key))
             button.setToolTip(SHORTCUTS[shortcut])
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(slot)
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(actions, 0, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        # One row must not keep the window from becoming narrower: then there are two.
+        bar.setMinimumWidth(max(self.nav.sizeHint().width(), actions.sizeHint().width()) + 2 * MARGIN_PX)
         return bar
 
     def _sidebar(self) -> QWidget:
         side = QWidget()
         side.setObjectName("sidebar")
+        side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         side.setFixedWidth(SIDEBAR_PX)
         layout = QVBoxLayout(side)
-        layout.setContentsMargins(0, 18, 0, 12)
+        layout.setContentsMargins(0, 18, 0, 14)
         layout.setSpacing(8)
+        layout.addWidget(self._logo())
         header = QHBoxLayout()
-        header.setContentsMargins(18, 0, 12, 0)
+        header.setContentsMargins(18, 0, 14, 0)
         heading = QLabel(self.t("gui.sidebar.history"))
         heading.setObjectName("sidebarTitle")
         header.addWidget(heading, 1)
         add = QPushButton("+")
         add.setObjectName("iconButton")
-        add.setFixedSize(28, 28)
+        add.setFixedSize(30, 30)
         add.setToolTip(f"{self.t('gui.top.load')} ({SHORTCUTS['load']})")
         add.setAccessibleName(self.t("gui.top.load"))
         add.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -453,11 +485,13 @@ class MainWindow(QMainWindow):
         self.dataset_list.currentRowChanged.connect(self.state.select)
         self.dataset_list.itemClicked.connect(self._on_history_clicked)
         self.history_empty = QLabel(self.t("gui.sidebar.empty"))
-        self.history_empty.setObjectName("muted")
+        self.history_empty.setObjectName("sideMuted")
         self.history_empty.setWordWrap(True)
         self.history_empty.setContentsMargins(18, 4, 18, 0)
         layout.addWidget(self.history_empty)
         layout.addWidget(self.dataset_list, 1)
+        layout.addStretch(0)
+        layout.addLayout(self._status_lines())
         return side
 
     def _history_info(self, entry: DatasetEntry) -> tuple[str, str]:
@@ -480,7 +514,7 @@ class MainWindow(QMainWindow):
             except ValueError:
                 pass
         if entry.status != "stale" and "score" in summary:
-            score = self.t("gui.sidebar.score", score=int(round(summary["score"])))
+            score = self.t("gui.sidebar.score", score=whole_points(summary["score"]))
             return first, f"{score} · {date}" if date else score
         return first, self.t("gui.sidebar.when", date=date) if date else ""
 
@@ -526,68 +560,42 @@ class MainWindow(QMainWindow):
         row.setAccessibleName(f"{entry.name} — {first}")
         return row
 
-    def _banner(self) -> QWidget:
-        """'Analysis finished' strip that stays until closed (the overlay's summary only flashes)."""
-        self.banner = QFrame()
-        self.banner.setObjectName("banner")
-        layout = QHBoxLayout(self.banner)
-        layout.setContentsMargins(18, 8, 10, 8)
-        self.banner_text = QLabel()
-        self.banner_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
-        self.banner_text.setWordWrap(True)
-        show = QPushButton(self.t("gui.banner.show"))
-        show.setObjectName("link")
-        show.clicked.connect(lambda: self._go(NAV_INDEX["results"]))
-        close = QPushButton("×")
-        close.setObjectName("iconButton")
-        close.setFixedSize(26, 26)
-        close.setAccessibleName(self.t("gui.common.close"))
-        close.setToolTip(self.t("gui.common.close"))
-        close.clicked.connect(self._close_banner)
-        layout.addWidget(self.banner_text, 1)
-        layout.addWidget(show)
-        layout.addWidget(close)
-        self.banner.hide()                   # shown by _build once it is inside the window
-        return self.banner
-
-    def _show_banner(self, message: tuple[str, dict] | None = None) -> None:
+    def _show_banner(self, message: tuple[str, dict] | None = None, animate: bool = True) -> None:
+        """'Analysis finished' message with a button to the results; it leaves by itself after a while."""
         if message is not None:
             self._banner_message = message
-        if self._banner_message is None:
-            self.banner.hide()
-            return
-        key, params = self._banner_message
-        self.banner_text.setText(self.t(key, **params))
-        self.banner.show()
+        if self._banner_message is not None:
+            key, params = self._banner_message
+            self.toast.show_message(self.t(key, **params), self.t("gui.banner.show"), animate)
 
     def _close_banner(self) -> None:
         self._banner_message = None
-        self.banner.hide()
+        self.toast.leave()
 
-    def _status_bar(self) -> QWidget:
-        bar = QWidget()
-        bar.setObjectName("statusBar")
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(18, 6, 18, 6)
+    def _status_lines(self) -> QVBoxLayout:
+        """What the program does, at the bottom of the left panel."""
+        lines = QVBoxLayout()
+        lines.setContentsMargins(18, 6, 18, 0)
+        lines.setSpacing(2)
+        self.ready = QLabel(self.t("gui.status.idle"))
+        self.ready.setObjectName("sidebarTitle")
         self.status_text = QLabel()
         self.status_text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
-        self.status_text.setObjectName("muted")
-        self.status_text.setMinimumWidth(320)
-        self.status_text.setMaximumWidth(900)
-        self.ready = QLabel(self.t("gui.status.idle"))
-        self.ready.setObjectName("muted")
-        layout.addWidget(self.status_text)
-        layout.addStretch(1)
-        layout.addWidget(self.ready)
+        self.status_text.setObjectName("sideMuted")
+        self.status_text.setMaximumWidth(SIDEBAR_PX - 36)
+        lines.addWidget(self.ready)
+        lines.addWidget(self.status_text)
         self._status(self._status_message[0], **self._status_message[1])
-        return bar
+        return lines
 
     def _go(self, index: int) -> None:
         changed = index != self.pages.currentIndex()
         self._page_index = index
         self.pages.setCurrentIndex(index)
         if changed and self.isVisible():
-            fade_in(self.pages.currentWidget(), slide=True)
+            page = self.pages.currentWidget().widget()
+            enter(page, page.parts() if hasattr(page, "parts") else
+                  [part for part in page.findChildren(QFrame, options=Qt.FindChildOption.FindDirectChildrenOnly)])
         self.nav.set_current(index, animate=changed)
 
     def _refresh_dataset_list(self) -> None:
@@ -597,7 +605,7 @@ class MainWindow(QMainWindow):
         for entry in self.state.datasets:
             item = QListWidgetItem()
             row = self._history_item(entry)
-            item.setSizeHint(QSize(SIDEBAR_PX - HISTORY_ROW_INSET_PX, row.sizeHint().height()))
+            item.setSizeHint(QSize(SIDEBAR_PX - HISTORY_ROW_INSET_PX, row.sizeHint().height() + HISTORY_FRAME_PX))
             self.dataset_list.addItem(item)
             self.dataset_list.setItemWidget(item, row)
         self.dataset_list.setCurrentRow(self.state.current)
@@ -777,7 +785,7 @@ class MainWindow(QMainWindow):
             if self._running_label is not None:
                 self._running_label.setText(self.t("gui.sidebar.running", percent=int(round(fraction * 100))))
         if not self._backgrounded:
-            self.overlay.set_progress(fraction, self._stage_text(stage, detail))
+            self.overlay.set_progress(fraction, self._stage_text(stage, detail), stage)
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
@@ -791,7 +799,7 @@ class MainWindow(QMainWindow):
         self._set_running(False)
         self._show_banner(("gui.banner.finished", {"name": entry.name, "count": len(result.recommendations),
                                                    "errors": result.n_errors,
-                                                   "score": int(round(entry.summary["score"]))}))
+                                                   "score": whole_points(entry.summary["score"])}))
         if not self._backgrounded:
             self.overlay.show_done(self.t("gui.overlay.done"), self.t(*message[:1], **message[1]))
         self._backgrounded = False
@@ -890,7 +898,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self, self.open_settings)
 
     def open_settings(self) -> None:
-        """Open the settings dialog; each change is applied as soon as it is made."""
+        """Slide the settings in; each change is applied as soon as it is made."""
         dialog = SettingsDialog(self.state.language, self.t, self, theme=self.state.theme, palette=self.palette_,
                                 reduce_motion=self.state.reduce_motion, show_overlay=self.state.show_overlay)
 
@@ -911,9 +919,19 @@ class MainWindow(QMainWindow):
                 self._change_look(change, dialog)
 
         dialog.changed.connect(apply)
+        focused = self.focusWidget()
         self._settings_dialog = dialog
+        for shortcut in self.shortcuts.values():       # Esc and F5 belong to the drawer while it is open
+            shortcut.setEnabled(False)
         dialog.exec()
+        for shortcut in self.shortcuts.values():
+            shortcut.setEnabled(True)
         self._settings_dialog = None
+        if self.overlay.mode == "running":
+            focused = self.overlay
+        elif focused is None or not shiboken6.isValid(focused) or not focused.isVisible():   # rebuilt meanwhile
+            focused = self.pages.currentWidget()
+        focused.setFocus()
         dialog.deleteLater()
 
     def _top_report(self) -> None:
@@ -952,6 +970,13 @@ class MainWindow(QMainWindow):
         """Status bar message (i18n key), elided to fit; the full text is in the tooltip."""
         self._status_message = (key, params)
         text = self.t(key, **params)
+        if key in TOASTS and self.isVisible():
+            path = params.get("path")
+            if path:                                # shortened in the middle: drive and file name stay readable
+                path = self.toast.fontMetrics().elidedText(path, Qt.TextElideMode.ElideMiddle, TOAST_PATH_PX)
+                self.toast.show_message(self.t(key, **{**params, "path": path}), tip=text)
+            else:
+                self.toast.show_message(text)
         metrics = self.status_text.fontMetrics()
         self.status_text.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, self.status_text.maximumWidth()))
         self.status_text.setToolTip(plain_tip(text))
@@ -962,9 +987,17 @@ class MainWindow(QMainWindow):
         self._fit_top_bar(event.size().width())
 
     def _fit_top_bar(self, width: int) -> None:
-        """A narrow window has no room for the theme switch in its top bar (the settings have it too)."""
-        if self.theme_switch is not None and shiboken6.isValid(self.theme_switch):   # not between two builds
-            self.theme_switch.setVisible(width >= THEME_SWITCH_MIN_PX)
+        """Theme switch and buttons beside the tabs, or in a second row in a narrow window."""
+        if self.theme_switch is None or not shiboken6.isValid(self.theme_switch):    # between two builds
+            return
+        room = width - SIDEBAR_PX - 2 * MARGIN_PX - 2 * self._top_grid.horizontalSpacing()
+        row = 0 if self.nav.sizeHint().width() + self._actions.sizeHint().width() <= room else 1
+        if self._top_grid.itemAtPosition(row, 2) is None:
+            self._top_grid.removeWidget(self._actions)
+            first, span = (2, 1) if row == 0 else (0, 3)          # its own row is as wide as the window
+            self._top_grid.addWidget(self._actions, row, first, 1, span,
+                                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.toast.top = self.top_bar.sizeHint().height() + 4
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._transition is not None:

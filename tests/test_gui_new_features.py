@@ -31,7 +31,7 @@ from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QWidget  # noqa: E402
 
-from searchingtih.core.advisor.readiness import compute_readiness  # noqa: E402
+from searchingtih.core.advisor.readiness import compute_readiness, whole_points  # noqa: E402
 from searchingtih.core.cache import ResultCache  # noqa: E402
 from searchingtih.core.config import AlgorithmSelection, AnalysisConfig, load_config, save_config  # noqa: E402
 from searchingtih.core.errors import SearchingtihError  # noqa: E402
@@ -603,7 +603,7 @@ def test_truncated_text() -> None:
 def test_empty_state_messages_and_actions(app, widgets, tmp_path: Path) -> None:
     """No dataset → 'add' (load_requested); not analysed / stale → 'start' (start_requested); running → no
     button; a result → hidden."""
-    empty = EmptyState(T)
+    empty = EmptyState(T, DARK_UI)
     widgets.append(empty)
     loads, starts = [], []
     empty.load_requested.connect(lambda: loads.append(1))
@@ -827,16 +827,15 @@ def test_dashboard_settings_file_errors(app, widgets, tmp_path: Path, monkeypatc
 
 # ---------------------------------------------------------------------------------------------- results_page.py
 def test_results_page_cards_and_readiness(app, widgets, analysed) -> None:
-    """Seven summary cards; the readiness card shows 'score/100' and its tooltip the level plus one line per factor."""
+    """Six summary cards; the ring shows the score and its tooltip the level plus one line per factor."""
     set_reduced_motion(True)                 # counting cards show their final value at once
     root, result = analysed[0]
     page = ResultsPage(_state(analysed[0]), T)
     widgets.append(page)
     readiness = compute_readiness(result)
-    assert len(page.findChildren(StatCard)) == 7
-    assert page.card_ready.label.text() == T("gui.card.readiness")
-    assert page.card_ready.value.text() == T("gui.card.readiness_value", score=int(round(readiness.score)))
-    tooltip = page.card_ready.toolTip()            # HTML-escaped (class names come from the data)
+    assert len(page.findChildren(StatCard)) == 6
+    assert page.gauge.score == whole_points(readiness.score) and page.level.text() == T(readiness.level_key)
+    tooltip = page.gauge.toolTip()            # HTML-escaped (class names come from the data)
     assert tooltip.startswith("<p") and "<br>" in tooltip
     lines = tooltip.removeprefix("<p style='white-space:pre-wrap'>").removesuffix("</p>").split("<br>")
     assert lines[0] == T(readiness.level_key) and len(lines) == 1 + len(readiness.factors)
@@ -858,8 +857,8 @@ def test_results_page_diff_block_only_with_previous(app, widgets, analysed) -> N
     assert T("gui.diff.title") in text
     assert diff.score.old == pytest.approx(compute_readiness(analysed[1][1]).score)
     assert diff.score.new == pytest.approx(compute_readiness(analysed[0][1]).score)
-    assert T("gui.diff.score", old=int(round(diff.score.old)), new=int(round(diff.score.new)),
-             delta=results_page._signed(round(diff.score.delta))) in text
+    old, new = whole_points(diff.score.old), whole_points(diff.score.new)
+    assert T("gui.diff.score", old=old, new=new, delta=results_page._signed(new - old)) in text
 
 
 def _rec_with_files(result) -> int:
@@ -933,10 +932,10 @@ def test_model_tab_and_basic_page_copy_training_command(app, widgets, analysed) 
 
 
 def test_results_page_empty_disables_command(app, widgets) -> None:
-    """Without a result the readiness card shows '–', has no tooltip and the copy button is disabled."""
+    """Without a result the ring shows '–', has no tooltip and the copy button is disabled."""
     page = ResultsPage(AppState(language="en"), T)
     widgets.append(page)
-    assert page.card_ready.value.text() == "–" and page.card_ready.toolTip() == ""
+    assert page.gauge.score is None and page.gauge.toolTip() == ""
     assert not page.command_button.isEnabled() and page.command_text.text() == ""
 
 
@@ -1359,10 +1358,10 @@ def test_background_button_and_running_set_cannot_be_removed(app, widgets, error
     window.remove_dataset()
     assert len(state.datasets) == 1 and window._status_message[0] == "gui.status.cannot_remove_running"
     _wait(app, lambda: window.runner.busy)
-    assert window.overlay.mode == "hidden" and window.banner.isVisibleTo(window)
+    assert window.overlay.mode == "hidden" and window.toast.isVisibleTo(window)
     entry = state.current_entry()
-    assert window.banner_text.text() == T("gui.banner.finished", name=root.name, count=len(entry.result.recommendations),
-                                          errors=entry.result.n_errors, score=int(round(entry.summary["score"])))
+    assert window.toast.label.text() == T("gui.banner.finished", name=root.name, count=len(entry.result.recommendations),
+                                          errors=entry.result.n_errors, score=whole_points(entry.summary["score"]))
 
 
 def test_show_overlay_off_runs_in_background(app, widgets, errors, make_dataset) -> None:
@@ -1385,16 +1384,17 @@ def test_banner_close_and_rebuild(app, widgets, errors, make_dataset) -> None:
     state.add_dataset(root)
     window = _window(widgets, state)
     _analyse(app, window)
-    assert window.banner.isVisibleTo(window)
-    english = window.banner_text.text()
+    assert window.toast.isVisibleTo(window)
+    english = window.toast.label.text()
     state.set_language("tr")
     _pump(app, 50)                  # the rebuilt central widget is shown on the next event-loop turn
-    assert window.banner.isVisibleTo(window) and window.banner_text.text() != english
+    assert window.toast.isVisibleTo(window) and window.toast.label.text() != english
     window._close_banner()
-    assert not window.banner.isVisibleTo(window)
+    _pump(app, 800)                 # it slides out first
+    assert not window.toast.isVisibleTo(window)
     state.set_language("en")
     _pump(app, 50)
-    assert not window.banner.isVisibleTo(window)
+    assert not window.toast.isVisibleTo(window)
 
 
 def test_add_folders_accepts_only_folders(app, widgets, errors, tmp_path: Path) -> None:
@@ -1428,7 +1428,7 @@ def test_shortcuts(app, widgets, errors) -> None:
     """Every SHORTCUTS action has its key; Ctrl+1…7 exist; F5 without a dataset reports no_dataset; Esc while
     idle does nothing."""
     window = _window(widgets, AppState(FAST, language="en"))
-    assert set(window.shortcuts) == set(SHORTCUTS)
+    assert set(window.shortcuts) == {*SHORTCUTS, *(f"page{i + 1}" for i in range(len(NAV)))}
     for name, key in SHORTCUTS.items():
         assert window.shortcuts[name].key().matches(QKeySequence(key)) == QKeySequence.SequenceMatch.ExactMatch
     keys = {s.key().toString() for s in window.findChildren(QShortcut)}

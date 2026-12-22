@@ -34,7 +34,7 @@ from searchingtih.gui.settings_dialog import Segmented, SettingsDialog  # noqa: 
 from searchingtih.gui.state import AppState  # noqa: E402
 from searchingtih.gui.theme import DARK_UI, LIGHT_UI, THEMES, UiPalette, stylesheet  # noqa: E402
 from searchingtih.gui.widgets.animation import COUNT_MS, DURATION_MS, animate_tabs, count_up, fade_in  # noqa: E402
-from searchingtih.gui.widgets.common import DONUT_LEGEND_PX, DONUT_MIN_PX, DONUT_ROW_PX, DonutView, StatCard  # noqa: E402
+from searchingtih.gui.widgets.common import StatCard  # noqa: E402
 from searchingtih.gui.widgets.nav import NavBar, ToggleSwitch  # noqa: E402
 from searchingtih.gui.widgets.overlay import CHECK_MS, DONE_HOLD_MS, FADE_MS, PROGRESS_MS, AnalysisOverlay  # noqa: E402
 from searchingtih.i18n import Translator  # noqa: E402
@@ -246,7 +246,7 @@ def test_toggle_switch_click_animates_and_set_checked_jumps(app, widgets) -> Non
     widgets.append(switch)
     switch.click()
     assert switch.isChecked()
-    _settle(app, 400)
+    _settle(app, 600)
     assert switch._position == pytest.approx(1.0)
     switch.setChecked(False)
     assert not switch.isChecked() and switch._position == 0.0
@@ -510,50 +510,6 @@ def test_class_donut_handles_no_classes_and_empty_splits() -> None:
     zero_valid = pd.DataFrame({"train": [3, 1], "valid": [0, 0]}, index=[0, 1])
     figure = charts.class_donut(zero_valid, ["a", "b"], ["train", "valid"], T, DARK)
     assert len(_visible(figure)) == 2 and figure.legends
-
-
-def test_donut_view_min_height_grows_with_rows_and_placeholder_resets(app, widgets) -> None:
-    """Narrow → one column and 3 rows of height; a placeholder resets to one row and drops the builder."""
-    boxes = pd.DataFrame({"train": [50, 30], "valid": [5, 3], "test": [6, 2]}, index=[0, 1])
-    splits = ["train", "valid", "test"]
-    view = DonutView("empty")
-    widgets.append(view)
-    view.resize(DONUT_MIN_PX + 10, 400)
-    view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, T, DARK, columns), 3)
-    assert view._columns == 0                 # not on screen: nothing drawn yet
-    view._relayout()                          # what showing it does
-    assert view._columns == 1 and view.minimumHeight() == 3 * DONUT_ROW_PX + DONUT_LEGEND_PX
-    view.set_placeholder("nothing")
-    assert view._builder is None and view.minimumHeight() == DONUT_ROW_PX + DONUT_LEGEND_PX
-
-
-def test_donut_view_relayouts_after_resize_event(app, widgets) -> None:
-    """A real resize re-lays the donuts out on the next event-loop turn (never inside the resize)."""
-    boxes = pd.DataFrame({"train": [50, 30], "valid": [5, 3], "test": [6, 2]}, index=[0, 1])
-    splits = ["train", "valid", "test"]
-    view = DonutView()
-    widgets.append(view)
-    view.resize(DONUT_MIN_PX + 10, 400)
-    view.show()
-    view.set_donuts(lambda columns: charts.class_donut(boxes, ["a", "b"], splits, T, DARK, columns), 3)
-    view.resize(DONUT_MIN_PX * 3 + 30, 400)
-    _settle(app, 150)
-    assert view._columns == 3 and view.minimumHeight() == DONUT_ROW_PX + DONUT_LEGEND_PX
-
-
-def test_donut_view_zero_count_and_unlaid_widget(app, widgets) -> None:
-    """count=0 is treated as one donut; a widget that is not laid out yet does not draw until resized."""
-    boxes = pd.DataFrame({"train": [1]}, index=[0])
-    view = DonutView()
-    widgets.append(view)
-    view.resize(10, 10)                       # narrower than half a donut: wait for a real size
-    built: list[int] = []
-    view.set_donuts(lambda columns: built.append(columns) or charts.class_donut(boxes, ["a"], ["train"], T, DARK,
-                                                                                 columns), 0)
-    assert not built and view._count == 1
-    view.resize(DONUT_MIN_PX * 2, 300)
-    view._relayout()
-    assert built == [1]
 
 
 # ---------------------------------------------------------------------------------------------- animations

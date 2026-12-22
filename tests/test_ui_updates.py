@@ -129,7 +129,7 @@ def test_report_recommendations_have_a_suggestion_and_no_alarm_words(uneven: Pat
     result = run_analysis(uneven, FAST)
     assert result.recommendations
     page = render_html(result, "tr")
-    section = page[page.index('<section id="recommendations">'):page.index('<section id="model">')]
+    section = page[page.index('<section id="recommendations"'):page.index('<section id="model"')]
     assert section.count("Öneri:") >= 1 and "Neden:" in section
     assert not any(word in section for word in ("Uyarı", "Hata", "✖", "▲"))
 
@@ -181,7 +181,7 @@ def test_every_recommendation_has_message_tip_and_reason_in_both_languages() -> 
 # ------------------------------------------------------------------------------------------ algorithms page
 @pytest.mark.parametrize("width", [1920, 1536, 1366, 1130])
 @pytest.mark.parametrize("language", ["tr", "en"])
-def test_algorithms_page_never_scrolls_sideways(window: MainWindow, width: int, language: str) -> None:
+def test_algorithms_page_never_scrolls_sideways(real_font, window: MainWindow, width: int, language: str) -> None:
     window.state.set_language(language)
     window.resize(width, 800)
     window._go(NAV_INDEX["algorithms"])
@@ -204,7 +204,7 @@ def test_algorithms_page_fits_a_very_narrow_area_and_goes_back(window: MainWindo
 
 # ------------------------------------------------------------------------------------------ theme transition
 def test_theme_change_is_one_fade_of_all_windows(window: MainWindow, monkeypatch) -> None:
-    """Window, open dialog and title bars follow one clock; nothing is left over afterwards."""
+    """Window (with the open settings) and title bars follow one clock; nothing is left over afterwards."""
     steps: list[float] = []
     monkeypatch.setattr(titlebar, "blend", lambda old, new, p: steps.append(p) or
                         (old, new) == (DARK_UI, LIGHT_UI) or pytest.fail("wrong palettes"))
@@ -214,7 +214,7 @@ def test_theme_change_is_one_fade_of_all_windows(window: MainWindow, monkeypatch
     dialog.show()
     window._change_look(lambda: window.state.set_theme("light"), dialog)
     transition = window._transition
-    assert {cover.parentWidget() for cover in transition._covers} == {window, dialog}
+    assert {cover.parentWidget() for cover in transition._covers} == {window}           # the settings are part of the window
     assert window.palette_ == LIGHT_UI and not painted and not steps      # title bar waits for the fade
     _spin(lambda: window._transition is None)
     assert steps == sorted(steps) and steps[-1] == 1.0 and len(steps) > 2

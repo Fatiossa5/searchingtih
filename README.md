@@ -215,11 +215,12 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
 - **Arka planda analiz:** analiz ayrı bir süreçte (process) çalışır, bu yüzden büyük veri setlerinde de pencere
   takılmaz; sonuç önbelleğe de o süreçte yazılır. Analiz animasyonundaki **Arka planda
   sürdür** düğmesiyle (ya da Ayarlar'da animasyon kapatılarak) pencere kullanılmaya devam edilir; ilerleme
-  üst çubukta ve geçmiş satırında görünür. Analiz bitince kapatılana kadar duran bir bilgi şeridi
-  ("Sonuçları göster") çıkar; pencere arkadaysa görev çubuğunda uyarı verilir. `Esc` analizi iptal eder.
+  üst çubukta ve geçmiş satırında görünür. Analiz bitince sağ üstten kısa süreli bir bildirim
+  ("Sonuçları göster") kayarak gelir; pencere arkadaysa görev çubuğunda uyarı verilir. `Esc` analizi iptal eder.
 - **Algoritma seçimi:** her algoritma bir karttır; kartın herhangi bir yerine tıklamak onu seçer ya da
   seçimi kaldırır ve parametrelerini gösterir. Kartta ne zaman işe yaradığı ve bir bulgusunun ne anlama geldiği
-  yazar; paketi kurulu olmayan algoritmada kurulum komutu gösterilir.
+  yazar; paketi kurulu olmayan algoritmada kurulum komutu gösterilir. Kartlar, parametreler ve **Analizi Başlat**
+  düğmesi tek ekrana sığar; düğme küçük pencerede de altta sabit kalır.
 - **Tablolar:** bulgu tablolarında sağ tık ile **Satırı kopyala**, **Dosya yolunu kopyala**, **Klasörde göster**.
   Doğrulama sayfasında dosya adı/açıklamada arama, bulgu kodu, önem düzeyi ve split filtreleri bulunur;
   filtrelenmiş satırların tamamı CSV olarak ya da dosya listesi (`.txt`, satır başına bir dosya) olarak
@@ -228,10 +229,11 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   sayılarını, kutu boyutlarını, boyut gruplarını, kenar/konum istatistiklerini, nesne merkezi ısı haritasını
   ve doğrulama bulgularını tek pencerede gösterir.
 - **Ayarlar:** analiz ayarlarının tamamı (kontroller, eşikler, algoritmalar, JSON ayar dosyası yükleme/kaydetme)
-  **Algoritmalar** sayfasında tek yerdedir. Ayarlar penceresi (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
-  tema (açık / koyu / sistem; üst çubuktaki güneş–ay–ekran düğmesiyle de değişir, dar pencerede yalnızca Ayarlar'da), dil, analiz sırasında ortadaki animasyonu göster (kapalıysa analiz doğrudan
-  arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
-  Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır. Tema geçişinin tasarımı `docs/ARAYUZ.txt`
+  **Algoritmalar** sayfasında tek yerdedir. Sağdan açılan Ayarlar paneli (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
+  tema (açık / koyu / sistem; üst çubuktaki güneş–ay–ekran düğmesiyle de değişir), dil, analiz sırasında
+  ortadaki animasyonu göster (kapalıysa analiz doğrudan arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
+  Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır. Arayüzün renkleri, ölçüleri ve
+  animasyonları `docs/ARAYUZ.md`
   dosyasındadır.
 
 Klavye kısayolları:

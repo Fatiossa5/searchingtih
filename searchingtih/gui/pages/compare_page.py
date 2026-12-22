@@ -54,7 +54,7 @@ class ComparePage(QWidget):
         self.charts = chart_theme(resolve(state.theme))
         self.result: ComparisonResult | None = state.comparison
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(24, 4, 24, 20)
         frame, inner, _ = panel(t("compare.title"))
         note = QLabel(t("gui.compare.note"))
         note.setObjectName("muted")

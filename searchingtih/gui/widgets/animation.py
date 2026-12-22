@@ -6,20 +6,34 @@ widgets that ask :func:`reduced_motion` into an immediate change.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QTimer, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, QVariantAnimation
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QTabWidget, QWidget
-from shiboken6 import isValid
 
 #: Duration of page / tab transitions (ms).
-DURATION_MS = 250
+DURATION_MS = 600
 #: Distance a page slides up while it fades in (px).
 SLIDE_PX = 14
 #: Duration of a counting number (ms).
-COUNT_MS = 700
+COUNT_MS = 1200
+#: Delay between the parts of a page that enters (ms), and how many are animated.
+STEP_MS, MAX_STEPS = 80, 9
 
 _reduced = False
+
+
+def bezier(x1: float, y1: float, x2: float, y2: float) -> QEasingCurve:
+    """The CSS ``cubic-bezier(x1, y1, x2, y2)`` timing function."""
+    curve = QEasingCurve(QEasingCurve.Type.BezierSpline)
+    curve.addCubicBezierSegment(QPointF(x1, y1), QPointF(x2, y2), QPointF(1.0, 1.0))
+    return curve
+
+
+def ease() -> QEasingCurve:
+    """``--ease`` of docs/ARAYUZ.md: fast start, long soft end."""
+    return bezier(0.22, 0.8, 0.3, 1.0)
 
 
 def set_reduced_motion(enabled: bool) -> None:
@@ -33,37 +47,48 @@ def reduced_motion() -> bool:
     return _reduced
 
 
-def fade_in(widget: QWidget, slide: bool = False) -> None:
+class _Rise(QGraphicsOpacityEffect):
+    """Fades in while rising to its place; only the picture moves, so layouts are not disturbed."""
+
+    def boundingRectFor(self, rect: QRectF) -> QRectF:  # noqa: N802 - Qt API
+        return rect.adjusted(0, 0, 0, SLIDE_PX)
+
+    def draw(self, painter: QPainter) -> None:
+        painter.save()
+        painter.translate(0, SLIDE_PX * (1 - self.opacity()))
+        super().draw(painter)
+        painter.restore()
+
+
+def fade_in(widget: QWidget, slide: bool = False, delay_ms: int = 0) -> None:
     """Fade a newly shown widget in (optionally sliding up); the opacity effect is removed afterwards
     so charts render normally."""
     if _reduced:
         return
-    effect = QGraphicsOpacityEffect(widget)
+    effect = _Rise(widget) if slide else QGraphicsOpacityEffect(widget)
     effect.setOpacity(0.0)
     widget.setGraphicsEffect(effect)
     animation = QPropertyAnimation(effect, b"opacity", effect)   # owned by the effect: both go together
     animation.setDuration(DURATION_MS)
     animation.setStartValue(0.0)
     animation.setEndValue(1.0)
-    animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-    if slide:
-        running = getattr(widget, "_slide_animation", None)
-        if running is not None and isValid(running) and running.state() == QPropertyAnimation.State.Running:
-            home = running.endValue()                # a slide is still running: its target is home
-            running.stop()                           # (deletes it: DeleteWhenStopped)
-            widget.move(home)
-        home = widget.pos()
-        move = QPropertyAnimation(widget, b"pos", widget)
-        move.setDuration(DURATION_MS)
-        move.setStartValue(home + QPoint(0, SLIDE_PX))
-        move.setEndValue(home)
-        move.setEasingCurve(QEasingCurve.Type.OutCubic)
-        widget._slide_animation = move
-        move.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+    animation.setEasingCurve(ease())
     # Remove the effect on the next event-loop turn, never inside the animation's own signal
     # (deleting the animation's target there crashes Qt); skipped if the widget is gone.
     animation.finished.connect(lambda: QTimer.singleShot(0, widget, lambda: _drop_effect(widget, effect)))
-    animation.start()
+    if delay_ms:
+        QTimer.singleShot(delay_ms, animation, animation.start)
+    else:
+        animation.start()
+
+
+def enter(page: QWidget, parts: Sequence[QWidget]) -> None:
+    """Page entrance (``.view`` / ``.st`` of docs/ARAYUZ.md): its parts appear one shortly after the other."""
+    if _reduced:
+        return
+    shown = [part for part in parts if part.isVisible() and not part.visibleRegion().isEmpty()][:MAX_STEPS]
+    for index, part in enumerate(shown):
+        fade_in(part, slide=True, delay_ms=index * STEP_MS)
 
 
 def _drop_effect(widget: QWidget, effect: QGraphicsOpacityEffect) -> None:

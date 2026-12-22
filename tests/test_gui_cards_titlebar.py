@@ -30,19 +30,19 @@ def _click(widget, button=Qt.MouseButton.LeftButton) -> None:
 
 
 def test_click_anywhere_on_the_card_toggles_it_and_shows_its_parameters() -> None:
-    card = AlgorithmCard(get_algorithm("kmeans"), T, checked=False)
+    card = AlgorithmCard(get_algorithm("kmeans"), T, checked=False, palette=DARK_UI)
     toggled, focused = [], []
     card.toggled.connect(lambda algorithm_id, on: toggled.append((algorithm_id, on)))
     card.focused.connect(focused.append)
     _click(card)
-    assert card.check.isChecked() and card.property("selected") == "true"
+    assert card.check.isChecked()
     assert toggled == [("kmeans", True)] and focused == ["kmeans"]
     _click(card.findChild(QLabel, "algoDesc"))          # labels pass the click on to the card
-    assert not card.check.isChecked() and card.property("selected") == "false"
+    assert not card.check.isChecked()
 
 
 def test_card_shows_what_a_finding_means_instead_of_a_covering_tooltip() -> None:
-    card = AlgorithmCard(get_algorithm("isolation_forest"), T, checked=True)
+    card = AlgorithmCard(get_algorithm("isolation_forest"), T, checked=True, palette=DARK_UI)
     footer = card.findChild(QLabel, "algoFooter")
     assert footer.text() == T("gui.algo.finding_line", finding=T("algo.isolation_forest.finding"))
     assert card.toolTip() == ""
@@ -52,7 +52,7 @@ def test_card_of_a_missing_package_cannot_be_toggled_and_shows_how_to_install(mo
     import searchingtih.gui.widgets.algorithms as module
     monkeypatch.setattr(module, "is_available", lambda algorithm: False)
     algorithm = list_algorithms()[0]
-    card = AlgorithmCard(algorithm, T, checked=True)
+    card = AlgorithmCard(algorithm, T, checked=True, palette=DARK_UI)
     _click(card)
     assert not card.check.isChecked() and card.property("available") == "false"
     footer = card.findChild(QLabel, "algoFooter").text()

@@ -151,6 +151,11 @@ def _few_images_factor(result: Any, rules: Mapping[str, Any]) -> ReadinessFactor
                            {"count": images, "min": minimum})
 
 
+def whole_points(score: float) -> int:
+    """Whole points reached: never rounded up, so a shown score cannot look like a level or 100 it has not reached."""
+    return math.floor(round(score, 6))
+
+
 def _level(score: float, has_errors: bool, rules: Mapping[str, Any]) -> str:
     thresholds = rules["levels"]
     level = next((name for name in LEVELS[:-1] if score >= thresholds[name]), LEVELS[-1])

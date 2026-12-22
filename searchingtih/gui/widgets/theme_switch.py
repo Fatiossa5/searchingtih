@@ -1,6 +1,6 @@
 """Three-way theme switch: light (sun), dark (moon), system (screen) with a sliding highlight.
 
-Desktop counterpart of the web switch in ``docs/ARAYUZ.txt``: same order, sizes, timings and curves.
+Desktop counterpart of the web switch in ``docs/ARAYUZ.md``: same order, sizes, timings and curves.
 All colors come from the palette; during a theme change :meth:`ThemeSwitch.set_palette_colors` mixes them.
 """
 
@@ -8,51 +8,74 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QHBoxLayout, QWidget
 
 from searchingtih.gui.theme import UiPalette
-from searchingtih.gui.widgets.animation import reduced_motion
+from searchingtih.gui.widgets.animation import bezier, ease, reduced_motion
 
 #: Order on screen (sun, moon, screen).
 ORDER: tuple[str, ...] = ("light", "dark", "system")
 BUTTON = QSize(32, 30)
 GAP_PX, PADDING_PX = 2, 4
-#: Highlight slide and icon animations (ms), as in docs/ARAYUZ.txt.
+#: Highlight slide and icon animations (ms), as in docs/ARAYUZ.md.
 SLIDE_MS = 550
 POP_MS = {"light": 900, "dark": 900, "system": 700}
 
 
-def bezier(x1: float, y1: float, x2: float, y2: float) -> QEasingCurve:
-    """The CSS ``cubic-bezier(x1, y1, x2, y2)`` timing function."""
-    curve = QEasingCurve(QEasingCurve.Type.BezierSpline)
-    curve.addCubicBezierSegment(QPointF(x1, y1), QPointF(x2, y2), QPointF(1.0, 1.0))
-    return curve
+def _keyframes(progress: float, *frames: tuple[float, float]) -> float:
+    """Value at ``progress`` between ``(position, value)`` key frames (like CSS ``@keyframes``)."""
+    for (start, a), (end, b) in zip(frames, frames[1:]):
+        if progress <= end:
+            return a + (b - a) * (progress - start) / (end - start)
+    return frames[-1][1]
 
 
-def _sun(painter: QPainter) -> None:
+def _scaled(painter: QPainter, center: QPointF, scale: float) -> None:
+    painter.translate(center)
+    painter.scale(scale, scale)
+    painter.translate(-center)
+
+
+def _sun(painter: QPainter, progress: float) -> None:
+    """Disc and rays; the rays shoot out and settle (``rays``)."""
     painter.drawEllipse(QPointF(12, 12), 4.2, 4.2)
+    painter.save()
+    painter.setOpacity(_keyframes(progress, (0.0, 0.0), (0.6, 1.0), (1.0, 1.0)))
+    _scaled(painter, QPointF(12, 12), _keyframes(progress, (0.0, 0.3), (0.6, 1.3), (1.0, 1.0)))
     for x1, y1, x2, y2 in ((12, 2.5, 12, 4.7), (12, 19.3, 12, 21.5), (2.5, 12, 4.7, 12), (19.3, 12, 21.5, 12),
                            (5.3, 5.3, 6.9, 6.9), (17.1, 17.1, 18.7, 18.7), (5.3, 18.7, 6.9, 17.1), (17.1, 6.9, 18.7, 5.3)):
         painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+    painter.restore()
 
 
-def _moon(painter: QPainter) -> None:
+def _moon(painter: QPainter, progress: float) -> None:
+    """Crescent and two stars that twinkle (``tw``)."""
     disc, bite = QPainterPath(), QPainterPath()
     disc.addEllipse(QPointF(11.5, 12.5), 8.5, 8.5)
     bite.addEllipse(QPointF(17.2, 6.8), 7.6, 7.6)
     painter.drawPath(disc.subtracted(bite))
+    for x, y, arm, width in ((17.0, 4.5, 1.5, 1.8), (20.5, 9.5, 1.0, 1.6)):
+        painter.save()
+        painter.setOpacity(_keyframes(progress, (0.0, 1.0), (0.3, 0.0), (0.6, 1.0), (1.0, 1.0)))
+        _scaled(painter, QPointF(x, y), _keyframes(progress, (0.0, 1.0), (0.3, 0.2), (0.6, 1.8), (1.0, 1.0)))
+        pen = painter.pen()
+        pen.setWidthF(width)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm))
+        painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y))
+        painter.restore()
 
 
-def _screen(painter: QPainter) -> None:
+def _screen(painter: QPainter, progress: float) -> None:
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawRoundedRect(QRectF(3, 4, 18, 12), 2, 2)
     painter.drawLine(QPointF(8, 20), QPointF(16, 20))
     painter.drawLine(QPointF(12, 16), QPointF(12, 20))
 
 
-_ICONS: dict[str, Callable[[QPainter], None]] = {"light": _sun, "dark": _moon, "system": _screen}
+_ICONS: dict[str, Callable[[QPainter, float], None]] = {"light": _sun, "dark": _moon, "system": _screen}
 
 
 class _ThemeButton(QAbstractButton):
@@ -73,7 +96,7 @@ class _ThemeButton(QAbstractButton):
         self._pop.setStartValue(0.0)
         self._pop.setEndValue(1.0)
         self._pop.setDuration(POP_MS[value])
-        self._pop.setEasingCurve(bezier(0.22, 0.8, 0.3, 1.0))
+        self._pop.setEasingCurve(ease())
         self._pop.valueChanged.connect(self._on_pop)
 
     def pop(self) -> None:
@@ -102,7 +125,7 @@ class _ThemeButton(QAbstractButton):
         painter.setTransform(transform, True)
         painter.setPen(QPen(self.color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(self.color)
-        _ICONS[self.value](painter)
+        _ICONS[self.value](painter, self._progress)
         if self.hasFocus():                                      # keyboard users see where they are
             painter.resetTransform()
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -115,7 +138,7 @@ class ThemeSwitch(QWidget):
 
     chosen = Signal(str)
     #: Palette tokens the switch is painted with.
-    TOKENS = ("field", "border", "accent", "accent_ink", "muted")
+    TOKENS = ("panel", "line", "accent", "accent_ink", "muted")
 
     def __init__(self, palette: UiPalette, titles: dict[str, str], current: str) -> None:
         super().__init__()
@@ -186,8 +209,8 @@ class ThemeSwitch(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(self.palette_.border), 1))
-        painter.setBrush(QColor(self.palette_.field))
+        painter.setPen(QPen(QColor(self.palette_.line), 1))
+        painter.setBrush(QColor(self.palette_.panel))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(self.palette_.accent))

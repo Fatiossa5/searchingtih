@@ -9,24 +9,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import shiboken6
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPalette, QTextOption
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlider, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-                               QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QTextOption
+from PySide6.QtWidgets import (QApplication, QAbstractButton, QAbstractItemView, QAbstractSlider, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+                               QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
-from searchingtih.gui.widgets.animation import count_up
+from searchingtih.gui.theme import UiPalette
+from searchingtih.gui.widgets.animation import count_up, reduced_motion
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
+from searchingtih.gui.widgets.icons import draw_icon
 from searchingtih.gui.widgets.wheel_guard import enclosing_scroll_area
 
 if TYPE_CHECKING:            # matplotlib is loaded when the first chart is drawn: the window opens faster
     from matplotlib.figure import Figure
 
+#: Rise of a hovering icon (px) and one up-and-down (ms).
+FLOAT_PX, FLOAT_MS = 8, 4000
 CELL_SLACK_PX = 12   # extra column width: text drawn at fractional DPI (125 %) is a few px wider than measured
-#: A donut chart gets at least this much width (px); narrower canvases wrap the donuts into rows.
-DONUT_MIN_PX = 190
-#: Height per row of donuts, plus room for the legend (px).
-DONUT_ROW_PX = 250
-DONUT_LEGEND_PX = 70
 
 
 
@@ -40,7 +39,7 @@ def panel(title: str | None = None) -> tuple[QFrame, QVBoxLayout, QLabel | None]
     frame = QFrame()
     frame.setObjectName("panel")
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setContentsMargins(18, 14, 18, 16)
     layout.setSpacing(10)
     label = None
     if title is not None:
@@ -158,11 +157,8 @@ class ChartView(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
-        if self._wants_draw():
+        if self._pending is not None:
             _queue_draw(self)
-
-    def _wants_draw(self) -> bool:
-        return self._pending is not None
 
     def _draw_pending(self) -> None:
         build, self._pending = self._pending, None
@@ -192,52 +188,6 @@ class ChartView(QWidget):
         label.setWordWrap(True)
         label.setMinimumHeight(160)
         self._replace(label)
-
-
-class DonutView(ChartView):
-    """Chart of one donut per item whose columns follow the available width (rebuilt on resize).
-
-    Its minimum height grows with the rows, so a parent must not fix its own minimum height.
-    """
-
-    def __init__(self, placeholder: str = "") -> None:
-        super().__init__(placeholder)
-        self._builder: Callable[[int], Figure] | None = None
-        self._count = 0
-        self._columns = 0
-
-    def set_donuts(self, builder: Callable[[int], Figure], count: int) -> None:
-        """``builder(columns)`` draws the figure; ``count`` donuts are laid out in rows as needed."""
-        self._builder, self._count, self._columns = builder, max(1, count), 0
-        if self.isVisible():
-            _queue_draw(self)              # hidden: drawn when shown (showEvent)
-
-    def _wants_draw(self) -> bool:
-        return self._builder is not None and self._columns == 0
-
-    def _draw_pending(self) -> None:
-        self._relayout()
-
-    def set_placeholder(self, text: str) -> None:
-        self._builder = None
-        self.setMinimumHeight(DONUT_ROW_PX + DONUT_LEGEND_PX)
-        super().set_placeholder(text)
-
-    def _relayout(self) -> None:
-        if self._builder is None or self.width() < DONUT_MIN_PX // 2:
-            return       # not laid out yet: the first real resize draws it
-        columns = max(1, min(self._count, self.width() // DONUT_MIN_PX))
-        if columns == self._columns:
-            return
-        self._columns = columns
-        self.set_figure(self._builder(columns))
-        rows = -(-self._count // columns)
-        self.setMinimumHeight(rows * DONUT_ROW_PX + DONUT_LEGEND_PX)   # the page scrolls instead of clipping
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().resizeEvent(event)
-        if self.isVisible():
-            QTimer.singleShot(0, self, self._relayout)   # never swap the canvas inside its own resize
 
 
 #: Distance kept to the edge when a line is scrolled into view (px).
@@ -414,6 +364,68 @@ def truncated_text(t: Callable[..., str], shown: int, total: int) -> str:
     return t("gui.table.truncated", shown=shown, total=total) if total > shown else ""
 
 
+class DockedArea(QScrollArea):
+    """Scroll area with a bar fixed at its bottom (``.dock``)."""
+
+    def __init__(self, dock: QWidget) -> None:
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.dock = dock
+        dock.setParent(self)
+        self.setViewportMargins(0, 0, 0, dock.sizeHint().height())
+        dock.installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
+        """The wheel over the bar scrolls the page."""
+        if obj is self.dock and event.type() == QEvent.Type.Wheel:
+            return QApplication.sendEvent(self.verticalScrollBar(), event)
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        height = self.dock.sizeHint().height()
+        self.dock.setGeometry(0, self.height() - height, self.width(), height)
+
+
+class FloatingIcon(QWidget):
+    """A sign on a tile that hovers gently (``.empty .ic``)."""
+
+    def __init__(self, palette: UiPalette, name: str, size: int = 48) -> None:
+        super().__init__()
+        self.palette_, self.name, self._size, self._lift = palette, name, size, 0.0
+        self.setFixedSize(size, size + FLOAT_PX)
+        self._float = QVariantAnimation(self)
+        for at, value in ((0.0, 0.0), (0.5, 1.0), (1.0, 0.0)):
+            self._float.setKeyValueAt(at, value)
+        self._float.setDuration(FLOAT_MS)
+        self._float.setLoopCount(-1)
+        self._float.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._float.valueChanged.connect(self._on_float)
+
+    def _on_float(self, value: float) -> None:
+        self._lift = float(value)
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        if not reduced_motion():
+            self._float.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().hideEvent(event)
+        self._float.stop()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tile = QRectF(0, FLOAT_PX * (1 - self._lift), self._size, self._size)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self.palette_.accent_bg))
+        painter.drawRoundedRect(tile, self._size * 0.3, self._size * 0.3)
+        inset = self._size * 0.24
+        draw_icon(painter, self.name, tile.adjusted(inset, inset, -inset, -inset), self.palette_.accent_text)
+
+
 class EmptyState(QFrame):
     """Panel shown on result pages while there is nothing to show, with the one action that helps:
     add a dataset, or analyse the selected one."""
@@ -421,12 +433,14 @@ class EmptyState(QFrame):
     load_requested = Signal()
     start_requested = Signal()
 
-    def __init__(self, t: Callable[..., str]) -> None:
+    def __init__(self, t: Callable[..., str], palette: UiPalette) -> None:
         super().__init__()
         self.t = t
         self.setObjectName("emptyState")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setContentsMargins(20, 16, 20, 18)
+        layout.setSpacing(16)
+        layout.addWidget(FloatingIcon(palette, "folder"))
         self.text = QLabel()
         self.text.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         self.text.setWordWrap(True)

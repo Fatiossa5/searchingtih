@@ -1,8 +1,7 @@
 """Chart colors for light and dark surfaces, and the CSS variables of the HTML reports.
 
 Values are the validated reference palette of the project's data-viz method (categorical order
-is a CVD-safety mechanism — never reorder or cycle it). The GUI accent (cyan, from the UI
-reference) is used only for single-series charts, where identity is given by the title.
+is a CVD-safety mechanism — never reorder or cycle it). The accent (teal, docs/ARAYUZ.md) is used only for single-series charts, where identity is given by the title.
 """
 
 from __future__ import annotations
@@ -38,22 +37,21 @@ class ChartTheme:
         return self.categorical[index]
 
 
-LIGHT = ChartTheme("light", "#ffffff", "#f9f9f9", "#191919", "#666666", "#e7e7e7", "#c2c2c2",
-                   CATEGORICAL_LIGHT, "#1f9fb8", SEQUENTIAL_BLUE)
-DARK = ChartTheme("dark", "#191919", "#0b0b0b", "#efefef", "#9c9c9c", "#303030", "#474747",
-                  CATEGORICAL_DARK, "#3bc4db", SEQUENTIAL_BLUE[::-1])
+LIGHT = ChartTheme("light", "#ffffff", "#e9f2f1", "#12302f", "#5d7977", "#d3e3e1", "#a9c3c0",
+                   CATEGORICAL_LIGHT, "#0e9488", SEQUENTIAL_BLUE)
+DARK = ChartTheme("dark", "#132726", "#0b1817", "#e4f3f0", "#8ba9a5", "#1f3a38", "#3d5f5b",
+                  CATEGORICAL_DARK, "#16a89b", SEQUENTIAL_BLUE[::-1])
 
 
 # ----------------------------------------------------------------------------- HTML reports
-#: Page variables of the reports (docs/ARAYUZ.txt): the dark theme only changes these values. ``--mut`` is
-#: a little darker than in that file, so small text on the page background keeps a contrast of 4.5:1;
-#: ``--on`` (icon on the highlight) is dark in the dark theme for the same reason.
-_PAGE_LIGHT = {"bg": "#e9f2f1", "ink": "#12302f", "mut": "#527070", "line": "#d3e3e1", "card": "#ffffff",
-               "teal": "#0e9488", "link": "#0b7a70", "axis": "#a9c3c0", "on": "#ffffff", "info": "#1f62d0",
-               "warn": "#8a5a00"}
+#: Page variables of the reports (docs/ARAYUZ.md, section 1C): the dark theme only changes these values.
+#: Added to that list: ``axis``, ``on`` (icon on the highlight), ``info`` and ``warn``.
+_PAGE_LIGHT = {"bg": "#e9f2f1", "ink": "#12302f", "mut": "#5d7977", "line": "#d3e3e1", "card": "#ffffff",
+               "tint": "#e1f4f1", "soft": "#f7fbfa", "track": "#e6efee", "teal": "#0e9488", "teal2": "#0b766d",
+               "amber": "#e08a1e", "axis": "#a9c3c0", "on": "#ffffff", "info": "#1f62d0", "warn": "#8a5a00"}
 _PAGE_DARK = {"bg": "#0b1817", "ink": "#e4f3f0", "mut": "#8ba9a5", "line": "#1f3a38", "card": "#132726",
-              "teal": "#16a89b", "link": "#3fcabd", "axis": "#3d5f5b", "on": "#04211e", "info": "#6aabf1",
-              "warn": "#e0a326"}
+              "tint": "#183634", "soft": "#0f2120", "track": "#21403d", "teal": "#16a89b", "teal2": "#4fd8c8",
+              "amber": "#f0a03a", "axis": "#3d5f5b", "on": "#04211e", "info": "#6aabf1", "warn": "#f0a03a"}
 
 
 def _variables(page: dict[str, str], charts: ChartTheme) -> dict[str, str]:

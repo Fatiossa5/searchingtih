@@ -21,6 +21,19 @@ def make_dataset(tmp_path: Path) -> Callable[[DatasetSpec, str], Path]:
     return factory
 
 
+@pytest.fixture
+def real_font():
+    """The font of the interface: the substitute of the offscreen platform is much wider."""
+    from PySide6.QtGui import QFontDatabase
+    files = [Path("C:/Windows/Fonts") / name for name in ("segoeui.ttf", "seguisb.ttf", "segoeuib.ttf")]
+    if not all(file.is_file() for file in files):
+        pytest.skip("Segoe UI is not installed")
+    loaded = [QFontDatabase.addApplicationFont(str(file)) for file in files]
+    yield
+    for number in loaded:
+        QFontDatabase.removeApplicationFont(number)
+
+
 def _qt_widgets():
     """The QtWidgets module if this process runs a Qt application, else ``None`` (never imports Qt itself)."""
     widgets = sys.modules.get("PySide6.QtWidgets")

@@ -136,7 +136,7 @@ def _scrolled(widget: QWidget) -> QScrollArea:
 
 
 def _number(value: int) -> str:
-    return f"{value:,}".replace(",", " ")
+    return f"{value:,}".replace(",", "\N{NO-BREAK SPACE}")
 
 
 def summary_of(result: AnalysisResult) -> dict:
@@ -560,7 +560,7 @@ class MainWindow(QMainWindow):
 
     def _history_item(self, entry: DatasetEntry) -> QWidget:
         """Sidebar row: status dot, dataset name, a summary line and the time of the last analysis."""
-        row = QWidget()
+        row = QWidget(self.dataset_list)      # in the panel from the start: texts are measured in its font
         row.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(12, 8, 10, 8)
@@ -585,8 +585,9 @@ class MainWindow(QMainWindow):
         detail = QLabel(first)
         detail.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
         detail.setObjectName("historyInfo")
+        detail.setWordWrap(True)      # the counts of a large dataset take a second line
         texts.addWidget(name)
-        texts.addWidget(detail)
+        texts.addWidget(detail, 0, Qt.AlignmentFlag.AlignLeft)
         if when:
             stamp = QLabel(when)
             stamp.setTextFormat(Qt.TextFormat.PlainText)   # names come from the data
@@ -595,6 +596,9 @@ class MainWindow(QMainWindow):
         if entry.status == "running":
             self._running_label = detail
         layout.addLayout(texts, 1)
+        detail.ensurePolished()
+        width = SIDEBAR_PX - HISTORY_TEXT_INSET_PX
+        detail.setFixedSize(width, detail.heightForWidth(width))
         row.setToolTip(plain_tip("\n".join(part for part in (str(entry.path), self.t(f"gui.status.{entry.status}"), when)
                                             if part)))
         row.setAccessibleName(f"{entry.name} — {first}")

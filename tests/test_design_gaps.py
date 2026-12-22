@@ -668,3 +668,49 @@ def test_figures_start_empty_not_full(monkeypatch: pytest.MonkeyPatch) -> None:
     ring.grow()
     assert ring.grown == 0.0
     ring.close()
+
+
+def test_counts_of_a_large_dataset_are_not_cut_in_the_sidebar(real_font, tmp_path: Path) -> None:
+    """12 345 images and labels take a second line, no number is broken, and the row is high enough."""
+    window = MainWindow()
+    window.show()
+    window.state.add_dataset(tmp_path)
+    entry = window.state.current_entry()
+    entry.status, entry.summary = "done", {"images": 12345, "labels": 12345, "classes": 80}
+    window._refresh_dataset_list()
+    QApplication.processEvents()
+    row = window.dataset_list.itemWidget(window.dataset_list.item(0))
+    detail = next(label for label in row.findChildren(QLabel) if "80" in label.text())
+    assert "12\N{NO-BREAK SPACE}345" in detail.text()
+    needed = detail.fontMetrics().boundingRect(0, 0, detail.width(), 999, Qt.TextFlag.TextWordWrap, detail.text())
+    assert needed.width() <= detail.width() and needed.height() > detail.fontMetrics().height()   # two lines
+    assert detail.height() >= needed.height()
+    assert row.rect().contains(detail.geometry())
+    two_lines = row.height()
+    entry.summary = {"images": 1234, "labels": 1234, "classes": 8}      # fits into one line
+    window._refresh_dataset_list()
+    QApplication.processEvents()
+    row = window.dataset_list.itemWidget(window.dataset_list.item(0))
+    detail = next(label for label in row.findChildren(QLabel) if "234" in label.text())
+    assert detail.height() < 2 * detail.fontMetrics().height() and row.height() < two_lines
+    left = detail.x()
+    entry.status = "stale"
+    window._refresh_dataset_list()
+    QApplication.processEvents()
+    row = window.dataset_list.itemWidget(window.dataset_list.item(0))
+    assert {label.x() for label in row.findChildren(QLabel, "historyInfo")} == {left}      # nothing shifts
+    window.close()
+
+
+def test_every_balancing_choice_is_readable(real_font) -> None:
+    """The choice field is wide enough for its longest text next to the arrow."""
+    window = MainWindow()
+    window.show()
+    window._go(NAV_INDEX["algorithms"])
+    combo = window.dashboard.balance_combo
+    longest = max(combo.fontMetrics().horizontalAdvance(combo.itemText(i)) for i in range(combo.count()))
+    for width in (1000, 1190, 1240, 1290, 1536):
+        window.resize(width, 860)
+        QApplication.processEvents()
+        assert combo.width() >= longest + 26 + 10, width      # arrow and left padding
+    window.close()

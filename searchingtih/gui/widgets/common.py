@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import shiboken6
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette, QTextOption
-from PySide6.QtWidgets import (QApplication, QAbstractButton, QAbstractItemView, QAbstractSlider, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+from PySide6.QtWidgets import (QApplication, QAbstractButton, QComboBox, QAbstractItemView, QAbstractSlider, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
 from searchingtih.gui.theme import UiPalette
@@ -78,7 +78,7 @@ class StatCard(QFrame):
         count_up(self, value, lambda v: self.value.setText(fmt(v)))
 
 
-#: Width of the input in a :func:`setting_row` (px).
+#: Width of the input in a :func:`setting_row` (px); a choice with a longer text is wider.
 FIELD_PX = 150
 
 
@@ -90,7 +90,10 @@ def setting_row(text: str, field: QWidget) -> QWidget:
     label = QLabel(text)
     label.setWordWrap(True)
     label.setBuddy(field)
-    if not isinstance(field, QAbstractButton):     # a switch keeps its own size
+    if isinstance(field, QComboBox):
+        field.ensurePolished()     # measure with the stylesheet's font
+        field.setFixedWidth(max(FIELD_PX, field.sizeHint().width()))
+    elif not isinstance(field, QAbstractButton):     # a switch keeps its own size
         field.setFixedWidth(FIELD_PX)
     layout.addWidget(label, 1)
     layout.addWidget(field, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

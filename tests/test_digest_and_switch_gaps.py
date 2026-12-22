@@ -46,7 +46,6 @@ def test_recommendation_files_fit_into_a_spreadsheet_cell(tmp_path: Path) -> Non
     files = {f"camera_front_2024_05_17_frame_{i:06d}": [f"0 {BOX}"] for i in range(1200)}
     root = build_dataset(tmp_path / "ds", DatasetSpec(["a"], {"train": files}, write_images=False))
     write_csv(run_analysis(root, FAST), tmp_path / "csv")
-    csv.field_size_limit(10**7)
     with open(tmp_path / "csv" / "recommendations.csv", encoding="utf-8-sig", newline="") as handle:
         assert max(len(cell) for row in csv.reader(handle) for cell in row) <= EXCEL_CELL_CHARS
 

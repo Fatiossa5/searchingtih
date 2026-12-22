@@ -12,12 +12,11 @@ import logging
 from collections.abc import Callable
 import webbrowser
 from datetime import datetime
-from importlib import resources
 from pathlib import Path
 
 import shiboken6
 from PySide6.QtCore import QSettings, QSize, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -25,6 +24,7 @@ from searchingtih.core.advisor.readiness import compute_readiness
 from searchingtih.core.cache import ResultCache
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import AnalysisResult
+from searchingtih.gui.pictures import app_icon, asset
 from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
 from searchingtih.gui.persistence import save_state
@@ -37,6 +37,7 @@ from searchingtih.gui.state import AppState, DatasetEntry
 from searchingtih.gui import titlebar
 from searchingtih.gui.theme import resolve, stylesheet
 from searchingtih.gui.widgets.animation import fade_in, set_reduced_motion
+from searchingtih.gui.widgets.theme_fade import LookTransition
 from searchingtih.gui.widgets.common import plain_tip
 from searchingtih.gui.widgets.files import copy_text, reveal
 from searchingtih.gui.widgets.nav import NavBar
@@ -62,16 +63,6 @@ HISTORY_TEXT_INSET_PX = 70
 HISTORY_ROW_INSET_PX = 20
 #: Keyboard shortcuts (action → key sequence; shown in tooltips).
 SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "cancel": "Esc"}
-
-
-def _asset(name: str) -> QPixmap:
-    """A picture shipped in ``searchingtih/gui/assets`` (null pixmap if missing)."""
-    return QPixmap(str(resources.files("searchingtih.gui").joinpath("assets", name)))
-
-
-def app_icon() -> QIcon:
-    """Window / taskbar icon (the logo's mark)."""
-    return QIcon(_asset("icon.png"))
 
 
 def default_cache_dir() -> Path:
@@ -123,7 +114,8 @@ def _number(value: int) -> str:
 def summary_of(result: AnalysisResult) -> dict:
     """Facts of an analysis kept in the history between sessions (``DatasetEntry.summary``)."""
     return {"analyzed_at": datetime.now().astimezone().isoformat(timespec="minutes"),
-            "images": int(result.dataset.num_label_files), "classes": int(result.dataset.num_classes),
+            **({} if result.dataset.num_images is None else {"images": int(result.dataset.num_images)}),
+            "labels": int(result.dataset.num_label_files), "classes": int(result.dataset.num_classes),
             "errors": int(result.n_errors), "score": float(round(compute_readiness(result).score, 1))}
 
 
@@ -172,9 +164,13 @@ class MainWindow(QMainWindow):
         self._banner_message: tuple[str, dict] | None = None      # "analysis finished" banner, kept on rebuild
         self._backgrounded = False                 # the running analysis continues without the overlay
         self._running_entry: DatasetEntry | None = None
+        self._before = ("pending", "")             # its status and error before the analysis started
+        self._settings_dialog: SettingsDialog | None = None    # while it is open
         self._running_label: QLabel | None = None
+        self._transition: LookTransition | None = None    # a running theme/language transition
         self._shortcuts()
         self._apply_theme()
+        titlebar.set_class_icon(self, app_icon())
         if analyze_on_start and self.state.current_entry() is not None:
             QTimer.singleShot(0, self._open_on_start)
 
@@ -201,9 +197,35 @@ class MainWindow(QMainWindow):
             if old is not None:
                 shiboken6.delete(old)
             app.setStyleSheet(stylesheet(self.palette_))
-            titlebar.follow(self.palette_)
-            titlebar.paint_widget(self, self.palette_)
+            fading = self._transition is not None      # then the title bars change with everything else
+            titlebar.follow(self.palette_, repaint=not fading)
+            if not fading:
+                titlebar.paint_widget(self, self.palette_)
         self._build()
+
+    def _change_look(self, change: Callable[[], None], *others: QWidget) -> None:
+        """Run ``change`` (it sets the theme and/or the language) with one soft transition of this
+        window and ``others`` instead of parts of the interface changing one after the other."""
+        if self._transition is not None:
+            self._transition.finish()              # quick successive choices: the last one wins
+        transition = LookTransition([self, *others], self)
+        self._transition = transition if transition.active else None
+        old = self.palette_
+        set_reduced_motion(True)                   # the new pages appear complete below the covers
+        try:
+            change()
+        finally:
+            set_reduced_motion(self.state.reduce_motion)
+            self.overlay.resume_motion()
+            new, faded = self.palette_, transition.active
+
+            def step(progress: float) -> None:
+                if faded and new != old:
+                    titlebar.blend(old, new, progress)
+                if progress >= 1.0 and self._transition is transition:
+                    self._transition = None
+
+            transition.start(step)
 
     def _shutdown_pages(self) -> None:
         """End the background work of the current pages (before they are deleted)."""
@@ -213,7 +235,11 @@ class MainWindow(QMainWindow):
 
     def _on_system_scheme(self, *_: object) -> None:
         if self.state.theme == "system" and resolve("system") != self.palette_:
-            self._apply_theme()
+            dialog = self._settings_dialog
+            if dialog is None:
+                self._change_look(self._apply_theme)
+            else:
+                self._change_look(lambda: (self._apply_theme(), dialog.refresh(self.palette_)), dialog)
 
     def _shortcuts(self) -> None:
         """Window-wide keyboard shortcuts (created once; they survive rebuilds)."""
@@ -302,7 +328,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(18, 6, 14, 0)
         layout.setSpacing(10)
         logo = QLabel()
-        picture = _asset("logo.png")
+        picture = asset("logo.png")
         if picture.isNull():
             logo.setText("Searchingtih")
             logo.setObjectName("appTitle")
@@ -376,27 +402,28 @@ class MainWindow(QMainWindow):
         return side
 
     def _history_info(self, entry: DatasetEntry) -> tuple[str, str]:
-        """The two small lines under a dataset's name: summary (or status) and when it was analysed."""
+        """The two small lines under a dataset's name: counts (or status), and score and time of the analysis."""
         if entry.status == "running":
             return self.t("gui.sidebar.running", percent=int(round(entry.progress * 100))), ""
         summary = entry.summary
         if entry.status == "stale":
             first = self.t("gui.sidebar.stale")
         elif summary:
-            first = self.t("gui.sidebar.summary", images=_number(summary.get("images", 0)),
-                           classes=summary.get("classes", 0))
-            if "score" in summary:
-                first += " · " + self.t("gui.sidebar.score", score=int(round(summary["score"])))
+            parts = [self.t(f"gui.sidebar.{key}", count=_number(summary[key]))
+                     for key in ("images", "labels", "classes") if key in summary]
+            first = " · ".join(parts)
         else:
             first = self.t(f"gui.status.{entry.status}")
-        when = ""
+        date = ""
         if summary.get("analyzed_at"):
             try:
-                stamp = datetime.fromisoformat(summary["analyzed_at"])
-                when = self.t("gui.sidebar.when", date=stamp.strftime("%d.%m.%Y %H:%M"))
+                date = datetime.fromisoformat(summary["analyzed_at"]).strftime("%d.%m.%Y %H:%M")
             except ValueError:
-                when = ""
-        return first, when
+                pass
+        if entry.status != "stale" and "score" in summary:
+            score = self.t("gui.sidebar.score", score=int(round(summary["score"])))
+            return first, f"{score} · {date}" if date else score
+        return first, self.t("gui.sidebar.when", date=date) if date else ""
 
     def _history_item(self, entry: DatasetEntry) -> QWidget:
         """Sidebar row: status dot, dataset name, a summary line and the time of the last analysis."""
@@ -631,13 +658,12 @@ class MainWindow(QMainWindow):
         if self.runner.busy:
             self._status("gui.status.already_running")
             return
-        if entry.result is not None:
-            entry.previous = entry.result
-        elif entry.previous is None and self.cache is not None:
+        if entry.result is None and entry.previous is None and self.cache is not None:
             try:
                 entry.previous = self.cache.load_latest(entry.path)
             except Exception:  # noqa: BLE001 - only the "since last analysis" view needs it
                 logging.getLogger(__name__).exception("Result cache could not be read")
+        self._before = (entry.status, entry.error)
         entry.status, entry.error, entry.progress = "running", "", 0.0
         self._progress = (0.0, "", "")
         self._running_entry = entry
@@ -650,7 +676,12 @@ class MainWindow(QMainWindow):
         else:
             self.overlay.show_running(self.t("gui.overlay.running", name=entry.name))
         # The analysis process also stores the result in the cache (off the UI thread).
-        self.runner.start(entry.path, self.state.config, cache_dir=self.cache.directory if self.cache else None)
+        try:
+            self.runner.start(entry.path, self.state.config, cache_dir=self.cache.directory if self.cache else None)
+        except OSError as exc:                     # the system refused a new process
+            logging.getLogger(__name__).exception("The analysis process could not be started")
+            self._on_failed("gui.error.unexpected", {"reason": type(exc).__name__, "log": str(LOG_FILE)})
+            return
         self._go(NAV_INDEX["results"])     # results appear there when the analysis finishes
 
     def _to_background(self) -> None:
@@ -691,6 +722,8 @@ class MainWindow(QMainWindow):
 
     def _on_finished(self, result: AnalysisResult) -> None:
         entry = self._running_entry
+        if entry.result is not None:
+            entry.previous = entry.result          # for "since last analysis"
         entry.status, entry.result, entry.progress = "done", result, 1.0
         entry.summary = summary_of(result)
         self._progress = (1.0, "", "")
@@ -710,8 +743,8 @@ class MainWindow(QMainWindow):
     def _on_failed(self, key: str, params: dict) -> None:
         entry = self._running_entry
         cancelled = key == "error.cancelled"
-        entry.status = ("stale" if entry.previous is not None else "pending") if cancelled else "failed"
-        entry.error = self.t(key, **params)
+        # Cancelling changes nothing: an earlier result is as valid (or outdated) as before.
+        entry.status, entry.error = self._before if cancelled else ("failed", self.t(key, **params))
         entry.progress = 0.0
         self._progress = (0.0, "", "")
         self._backgrounded = False
@@ -803,15 +836,24 @@ class MainWindow(QMainWindow):
                                 reduce_motion=self.state.reduce_motion, show_overlay=self.state.show_overlay)
 
         def apply() -> None:
-            look = (self.state.language, self.palette_)
             self.state.set_prefs(dialog.result_reduce_motion, dialog.result_show_overlay)
-            self.state.set_theme(dialog.result_theme)
-            self.state.set_language(dialog.result_language)
-            if (self.state.language, self.palette_) != look:
-                dialog.refresh(self.palette_)       # redraw the open dialog in the new language / colors
+            same_look = resolve(dialog.result_theme) == self.palette_ and dialog.result_language == self.state.language
+
+            def change() -> None:
+                self.state.set_theme(dialog.result_theme)
+                self.state.set_language(dialog.result_language)
+                if not same_look:
+                    dialog.refresh(self.palette_)   # redraw the open dialog in the new language / colors
+
+            if same_look:
+                change()                            # e.g. dark → system on a dark OS: only remembered
+            else:
+                self._change_look(change, dialog)
 
         dialog.changed.connect(apply)
+        self._settings_dialog = dialog
         dialog.exec()
+        self._settings_dialog = None
         dialog.deleteLater()
 
     def _top_report(self) -> None:
@@ -856,6 +898,8 @@ class MainWindow(QMainWindow):
         self.status_text.setAccessibleName(text)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._transition is not None:
+            self._transition.finish()
         self.runner.shutdown()   # cancel and wait (a running QThread must not be destroyed); ends the analysis process
         self.validation_page.predictions.task.shutdown()
         if self.settings is not None:

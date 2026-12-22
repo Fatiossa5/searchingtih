@@ -163,6 +163,6 @@ def load_config(path: str | Path) -> AnalysisConfig:
         if len(raw) > MAX_CONFIG_BYTES:
             raise SearchingtihError("config_unreadable", path=str(path))
         data = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise SearchingtihError("config_unreadable", path=str(path)) from exc
     return AnalysisConfig.from_dict(_require_mapping(data, "config"))

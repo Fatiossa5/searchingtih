@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QPushButton, QSpinBox,
+from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QPushButton, QSpinBox,
                                QDoubleSpinBox, QWidget)
 
 from searchingtih.core.algorithms import get_algorithm, list_algorithms
@@ -22,14 +22,15 @@ from searchingtih.core.options import BALANCING_TARGETS
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import resolve
 from searchingtih.gui.widgets.algorithms import AlgorithmCard, ParamForm
-from searchingtih.gui.widgets.common import panel
+from searchingtih.gui.widgets.common import panel, setting_row
 from searchingtih.gui.widgets.nav import ToggleSwitch
 
 Translate = Callable[..., str]
 
 
-#: Width of the number fields in the analysis-settings panel (px).
-FIELD_PX = 150
+#: Narrowest page (px) with four cards per row / with the three settings panels side by side; below it
+#: the cards go two per row and the panels below each other, so the page never scrolls sideways.
+WIDE_CARDS_PX, WIDE_PANELS_PX = 880, 900
 
 
 class DashboardPage(QWidget):
@@ -58,17 +59,19 @@ class DashboardPage(QWidget):
     # ------------------------------------------------------------------ panels
     def _selection_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.selection"))
-        grid = QGridLayout()
+        self._cards_grid = grid = QGridLayout()
         grid.setSpacing(10)
+        self._cards: list[AlgorithmCard] = []
         enabled = set(self.state.config.algorithms.enabled)
         for index, algorithm in enumerate(list_algorithms()):
             card = AlgorithmCard(algorithm, self.t, algorithm.id in enabled)
             card.toggled.connect(self._on_toggle)
             card.focused.connect(self._on_focus)
             grid.addWidget(card, index // 4, index % 4)
+            self._cards.append(card)
         layout.addLayout(grid)
 
-        params_row = QHBoxLayout()
+        self._panels_row = params_row = QHBoxLayout()
         params_box, params_layout, _ = panel(self.t("gui.dashboard.parameters"))
         self.param_form = ParamForm(self.t)
         self.param_form.changed.connect(self._on_params)
@@ -87,10 +90,24 @@ class DashboardPage(QWidget):
         layout.addWidget(self.start_button)
         return frame
 
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._arrange(event.size().width())
+
+    def _arrange(self, width: int) -> None:
+        """Cards per row and direction of the settings panels for a page of ``width`` px."""
+        columns = 4 if width >= WIDE_CARDS_PX else 2
+        if self._cards_grid.itemAtPosition(0, columns - 1) is None or \
+                (columns == 2 and self._cards_grid.itemAtPosition(0, 2) is not None):
+            for index, card in enumerate(self._cards):
+                self._cards_grid.addWidget(card, index // columns, index % columns)
+        direction = QBoxLayout.Direction.LeftToRight if width >= WIDE_PANELS_PX else QBoxLayout.Direction.TopToBottom
+        if self._panels_row.direction() != direction:
+            self._panels_row.setDirection(direction)
+
     def _global_settings(self) -> QWidget:
         """Resolution, training size, GPU memory and balancing target (affect pixel sizes and advice)."""
         box, layout, _ = panel(self.t("gui.dashboard.dataset_settings"))
-        form = QFormLayout()
         geometry, advisor = self.state.config.geometry, self.state.config.advisor
         self.width_edit, self.height_edit = QSpinBox(), QSpinBox()
         for edit, value in ((self.width_edit, geometry.image_width), (self.height_edit, geometry.image_height)):
@@ -114,12 +131,11 @@ class DashboardPage(QWidget):
             self.balance_combo.addItem(self.t(f"balance.method.{target}"), target)
         self.balance_combo.setCurrentIndex(BALANCING_TARGETS.index(advisor.balancing_target))
         self.balance_combo.currentIndexChanged.connect(self._on_global)
-        form.addRow(self.t("gui.dashboard.image_width"), self.width_edit)
-        form.addRow(self.t("gui.dashboard.image_height"), self.height_edit)
-        form.addRow(self.t("gui.dashboard.train_imgsz"), self.imgsz_edit)
-        form.addRow(self.t("gui.dashboard.gpu_vram"), self.vram_edit)
-        form.addRow(self.t("gui.dashboard.balancing"), self.balance_combo)
-        layout.addLayout(form)
+        layout.addWidget(setting_row(self.t("gui.dashboard.image_width"), self.width_edit))
+        layout.addWidget(setting_row(self.t("gui.dashboard.image_height"), self.height_edit))
+        layout.addWidget(setting_row(self.t("gui.dashboard.train_imgsz"), self.imgsz_edit))
+        layout.addWidget(setting_row(self.t("gui.dashboard.gpu_vram"), self.vram_edit))
+        layout.addWidget(setting_row(self.t("gui.dashboard.balancing"), self.balance_combo))
         layout.addStretch(1)
         return box
 
@@ -128,7 +144,6 @@ class DashboardPage(QWidget):
         box, layout, _ = panel(self.t("gui.settings.group.analysis"))
         config = self.state.config
         palette = resolve(self.state.theme)
-        form = QFormLayout()
         self.check_images, self.run_leakage = ToggleSwitch(palette), ToggleSwitch(palette)
         self.check_images.setChecked(config.load.check_image_names)
         self.run_leakage.setChecked(config.run_leakage)
@@ -147,16 +162,14 @@ class DashboardPage(QWidget):
         self.seed.setRange(0, 2_147_483_647)   # the largest value a spin box can hold
         self.seed.setValue(config.algorithms.seed)
         for field in (self.iou, self.ratio, self.seed):
-            field.setFixedWidth(FIELD_PX)
             field.valueChanged.connect(self._on_checks)
         for switch in (self.check_images, self.run_leakage):
             switch.toggled.connect(self._on_checks)
-        form.addRow(self.t("gui.settings.check_images"), self.check_images)
-        form.addRow(self.t("gui.settings.run_leakage"), self.run_leakage)
-        form.addRow(self.t("gui.settings.near_duplicate_iou"), self.iou)
-        form.addRow(self.t("gui.settings.consistency_ratio"), self.ratio)
-        form.addRow(self.t("gui.settings.seed"), self.seed)
-        layout.addLayout(form)
+        layout.addWidget(setting_row(self.t("gui.settings.check_images"), self.check_images))
+        layout.addWidget(setting_row(self.t("gui.settings.run_leakage"), self.run_leakage))
+        layout.addWidget(setting_row(self.t("gui.settings.near_duplicate_iou"), self.iou))
+        layout.addWidget(setting_row(self.t("gui.settings.consistency_ratio"), self.ratio))
+        layout.addWidget(setting_row(self.t("gui.settings.seed"), self.seed))
         layout.addStretch(1)
         files = QHBoxLayout()
         for key, slot in (("gui.settings.load", self._load_file), ("gui.settings.save", self._save_file)):

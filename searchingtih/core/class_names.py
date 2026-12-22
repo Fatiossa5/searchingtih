@@ -22,8 +22,13 @@ CLASSES_FILE_NAMES: tuple[str, ...] = ("classes.txt",)
 YAML_FILE_NAMES: tuple[str, ...] = ("data.yaml", "data.yml", "dataset.yaml", "dataset.yml")
 INFERRED_SOURCE = "inferred"
 
+#: Deepest accepted nesting of a YAML document and longest single value: real files stay far below, and
+#: the time PyYAML needs grows with the depth and quadratically with the length of some numbers.
+MAX_YAML_DEPTH = 20
+MAX_YAML_SCALAR_CHARS = 10_000
 #: Exceptions PyYAML (or the resulting Python objects) may raise on hostile input.
-_YAML_ERRORS = (yaml.YAMLError, ValueError, TypeError, RecursionError, OverflowError)
+YAML_ERRORS = (yaml.YAMLError, ValueError, TypeError, RecursionError, OverflowError, KeyError, IndexError,
+               AttributeError)
 _SCALAR_TYPES = (str, int, float, bool)
 
 
@@ -57,7 +62,10 @@ def _clean_name(value: Any, max_chars: int) -> str | None:
     """Normalize one class name; ``None`` if it is empty or not a scalar."""
     if value is None or not isinstance(value, _SCALAR_TYPES):
         return None
-    text = str(value).strip()
+    try:
+        text = str(value).strip()
+    except ValueError:              # an integer with thousands of digits
+        return None
     return text[:max_chars] or None
 
 
@@ -143,9 +151,25 @@ def parse_classes_txt(text: str, source: str, issues: list[Issue], max_chars: in
     return names
 
 
-def _has_alias(text: str) -> bool:
-    """Return ``True`` if the YAML document uses anchors/aliases."""
-    return any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader))
+def yaml_has_alias(text: str) -> bool:
+    """Return ``True`` if the YAML document uses aliases.
+
+    Raises:
+        yaml.YAMLError: Invalid YAML, or beyond :data:`MAX_YAML_DEPTH` / :data:`MAX_YAML_SCALAR_CHARS`.
+    """
+    depth = 0
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent):
+            return True
+        if isinstance(event, yaml.ScalarEvent) and len(event.value) > MAX_YAML_SCALAR_CHARS:
+            raise yaml.YAMLError("value too long")
+        if isinstance(event, yaml.CollectionStartEvent):
+            depth += 1
+            if depth > MAX_YAML_DEPTH:
+                raise yaml.YAMLError("nested too deeply")
+        elif isinstance(event, yaml.CollectionEndEvent):
+            depth -= 1
+    return False
 
 
 def parse_data_yaml(text: str, source: str, issues: list[Issue], max_class_id: int = 100_000,
@@ -165,11 +189,11 @@ def parse_data_yaml(text: str, source: str, issues: list[Issue], max_class_id: i
         Class names, or ``None`` if the file is unusable (an issue is recorded).
     """
     try:
-        if _has_alias(text):
+        if yaml_has_alias(text):
             issues.append(Issue("yaml_alias_rejected", Severity.ERROR, file=source))
             return None
         data = yaml.safe_load(text)
-    except _YAML_ERRORS as exc:
+    except YAML_ERRORS as exc:
         mark = getattr(exc, "problem_mark", None)
         issues.append(Issue("yaml_invalid", Severity.ERROR, file=source,
                             line=mark.line + 1 if mark is not None else None))

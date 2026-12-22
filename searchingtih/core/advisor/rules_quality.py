@@ -37,8 +37,11 @@ def dropped_images(ctx: AdvisorContext) -> list[Recommendation]:
         return []
     files, total = truncated(_files_of(result, ids), ctx.rules["data_quality"]["max_listed_files"])
     pct = 100.0 * total / max(1, result.dataset.num_label_files)
+    files_table, boxes = result.dataset.files, result.dataset.boxes
+    bad_lines = int(files_table.loc[files_table["file_id"].isin(ids), "n_bad_lines"].sum()) + int(
+        (~result.validation.valid_mask & boxes["file_id"].isin(ids).to_numpy()).sum())
     return [Recommendation("fix_corrupt_labels", "data_quality", Severity.ERROR,
-                           {"count": total, "percent": pct, "bad_lines": result.validation.n_bad_lines},
+                           {"count": total, "percent": pct, "bad_lines": bad_lines},
                            files, total)]
 
 
@@ -143,7 +146,8 @@ def split_classes(ctx: AdvisorContext) -> list[Recommendation]:
             n_images = int(images.at[row.class_id, row.split]) if row.split in images.columns else 0
             if row.split_count < rules["min_eval_objects"] or n_images < rules["min_eval_images"]:
                 recs.append(Recommendation("low_eval_support", "splits", Severity.WARNING,
-                                           {**base, "images": n_images, "min_objects": rules["min_eval_objects"]}))
+                                           {**base, "images": n_images, "min_objects": rules["min_eval_objects"],
+                                            "min_images": rules["min_eval_images"]}))
             if row.flagged:
                 recs.append(Recommendation("split_share_inconsistent", "splits", Severity.INFO,
                                            {**base, "train_pct": float(row.train_pct),
@@ -170,7 +174,7 @@ def split_shift_and_ratio(ctx: AdvisorContext) -> list[Recommendation]:
     summary = result.distribution.split_summary
     if TRAIN in summary.index and "valid" not in summary.index:
         recs.append(Recommendation("missing_valid_split", "splits", Severity.ERROR, {}))
-    elif "valid" in summary.index:
+    elif "valid" in summary.index and result.dataset.num_label_files:   # else no_label_files says it all
         valid_pct = float(summary.at["valid", "file_pct"])
         if not rules["valid_pct_min"] <= valid_pct <= rules["valid_pct_max"]:
             recs.append(Recommendation("adjust_split_ratio", "splits", Severity.WARNING,

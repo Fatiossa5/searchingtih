@@ -132,7 +132,7 @@ def _number(value: object) -> float | None:
         return None
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):     # OverflowError: an integer beyond the float range
         return None
     return number if math.isfinite(number) else None
 
@@ -241,7 +241,7 @@ def read_json(text: str, split: str, file: str, images_prefix: str, max_chars: i
     """
     try:
         data = json.loads(text)
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:   # ValueError: also numbers over 4300 digits
         result = ReadResult()
         result.issues.append(_invalid(split, file, "JSON", exc))
         return result

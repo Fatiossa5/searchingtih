@@ -6,8 +6,6 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial.distance import jensenshannon
-from scipy.stats import chi2_contingency
 
 
 @dataclass(frozen=True)
@@ -37,6 +35,9 @@ def homogeneity(a: np.ndarray, b: np.ndarray) -> Homogeneity | None:
     Categories absent from both are dropped. Returns ``None`` when the test is undefined
     (fewer than two categories or an empty side).
     """
+    from scipy.spatial.distance import jensenshannon  # noqa: PLC0415 - loaded on first use, see core/preload.py
+    from scipy.stats import chi2_contingency  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     keep = (a + b) > 0
     table = np.vstack([a[keep], b[keep]])

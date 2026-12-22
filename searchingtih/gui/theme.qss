@@ -110,5 +110,6 @@ QScrollBar::handle:vertical { background: @border@; border-radius: 5px; min-heig
 QScrollBar:horizontal { background: transparent; height: 10px; }
 QScrollBar::handle:horizontal { background: @border@; border-radius: 5px; min-width: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip { background: @panel@; color: @text@; border: 1px solid @accent@; padding: 6px; }
 QTextBrowser { background: @field@; border: 1px solid @panel_border@; border-radius: 8px; padding: 6px; }

@@ -31,7 +31,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from scipy import sparse
 
 from searchingtih.core.models import TOTAL, TRAIN, Dataset, empty_frame
 from searchingtih.core.options import DistributionOptions
@@ -202,6 +201,8 @@ def _cooccurrence(valid_boxes: pd.DataFrame, class_images: pd.DataFrame, num_fil
     pairs = valid_boxes[["file_id", "class_id"]].drop_duplicates()
     pairs = pairs[pairs["class_id"].isin(classes)]
     column = np.searchsorted(classes, pairs["class_id"].to_numpy())
+    from scipy import sparse  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     presence = sparse.csr_matrix((np.ones(len(pairs), dtype=np.int64), (pairs["file_id"].to_numpy(), column)),
                                  shape=(num_files, classes.size))
     matrix = (presence.T @ presence).toarray()

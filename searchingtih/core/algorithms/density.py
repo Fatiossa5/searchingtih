@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
-from sklearn.cluster import DBSCAN, HDBSCAN
 
 from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
                                                sampled_from)
@@ -35,6 +34,8 @@ class CenterDensity(Algorithm):
     )
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
+        from sklearn.cluster import DBSCAN, HDBSCAN  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
         boxes = context.valid_boxes()
         if len(boxes) < MIN_POINTS:
             raise SearchingtihError("not_enough_data", needed=MIN_POINTS, available=len(boxes))

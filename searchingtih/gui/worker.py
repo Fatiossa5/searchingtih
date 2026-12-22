@@ -225,7 +225,10 @@ class AnalysisRunner(QObject):
 
     def _ensure_spare(self) -> None:
         if self.prewarm and self._spare is None:
-            self._spare = _spawn()
+            try:
+                self._spare = _spawn()
+            except OSError:                      # only a head start is lost; the next analysis tries again
+                logger.warning("No analysis process could be prepared", exc_info=True)
 
     def _take_process(self) -> tuple[multiprocessing.Process, Connection]:
         """The idle process if it is still alive, else a new one."""

@@ -38,6 +38,10 @@ class Recommendation:
         return f"rec.{self.code}"
 
     @property
+    def tip_key(self) -> str:
+        return f"rec.{self.code}.tip"
+
+    @property
     def reason_key(self) -> str:
         return f"rec.{self.code}.why"
 

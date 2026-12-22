@@ -363,8 +363,8 @@ def test_history_empty_hint_and_rows(app, make_window, fake, tiny) -> None:
     assert window.t("gui.sidebar.running", percent=0) in _row_texts(window, 0)   # live percentage
     window.runner.finish(result)
     app.processEvents()
-    assert any(text.startswith(window.t("gui.sidebar.summary", images="3", classes=2))   # + readiness score
-               for text in _row_texts(window, 0))
+    counts = [window.t(f"gui.sidebar.{key}", count=n) for key, n in (("images", 3), ("labels", 3), ("classes", 2))]
+    assert " · ".join(counts) in _row_texts(window, 0)
     window.state.remove_current()
     assert not window.history_empty.isHidden() and window.dataset_list.count() == 0
     window.close()
@@ -541,11 +541,11 @@ def test_run_gui_opens_maximized(app, monkeypatch, tmp_path: Path) -> None:
         def instance():
             return Proxy()
 
-    monkeypatch.setattr(app_module, "setup_logging", lambda: None)
-    monkeypatch.setattr(app_module, "app_settings",
+    monkeypatch.setattr("searchingtih.gui.logs.setup_logging", lambda: None)
+    monkeypatch.setattr("searchingtih.gui.persistence.app_settings",
                         lambda: QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
     monkeypatch.setattr(app_module, "QApplication", FakeQApplication)
-    monkeypatch.setattr(app_module, "MainWindow", Recording)
+    monkeypatch.setattr(main_window_module, "MainWindow", Recording)
     monkeypatch.setattr(main_window_module, "AnalysisRunner", FakeRunner)
     assert app_module.run_gui([]) == 0
     window = created[0]
@@ -597,7 +597,8 @@ def test_dataset_without_boxes_shows_zero_results(app, make_window, errors, tmp_
     _settle(app, COUNT_MS + 200)
     page = window.results_page
     assert page.card_objects.value.text() == "0" and page.card_classes.value.text() == "0"
-    assert page.card_images.value.text() == ("1" if layout == "one_empty_label" else "0")
+    assert page.card_images.value.text() == "1"          # the image is counted even without a label file
+    assert page.card_labels.value.text() == ("1" if layout == "one_empty_label" else "0")
     for name in NAV_INDEX:                       # every page shows this result without raising
         window.nav.button(NAV_INDEX[name]).click()
         app.processEvents()

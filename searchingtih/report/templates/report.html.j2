@@ -46,6 +46,7 @@
       {% for rec in group["items"] %}
       <div class="panel rec {{ rec.severity }}">
         <div class="head"><span class="badge {{ rec.severity }}">{{ rec.icon }} {{ rec.severity_label }}</span><span class="msg">{{ rec.message }}</span></div>
+        <div class="tip"><b>{{ t("report.tip") }}</b> {{ rec.tip }}</div>
         <div class="why"><b>{{ t("report.why") }}</b> {{ rec.reason }}</div>
         {% if rec.similar %}
         <details><summary>{{ t("report.similar", count=rec.similar|length) }}</summary>

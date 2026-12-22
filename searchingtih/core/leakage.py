@@ -27,8 +27,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from scipy import sparse
-from scipy.sparse.csgraph import connected_components
 
 from searchingtih.core.issues import Issue, Severity
 from searchingtih.core.models import COORD_COLUMNS, SPLIT_ORDER, Dataset, empty_frame, percent
@@ -117,6 +115,9 @@ def _coarse_keys(dataset: Dataset, decimals: int) -> pd.Series:
     nodes = n_files + n_round + floor_codes.max() + 1
     rows = np.concatenate([np.arange(n_files), np.arange(n_files)])
     cols = np.concatenate([n_files + round_codes, n_files + n_round + floor_codes])
+    from scipy import sparse  # noqa: PLC0415 - loaded on first use, see core/preload.py
+    from scipy.sparse.csgraph import connected_components  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     graph = sparse.coo_matrix((np.ones(rows.size, dtype=np.int8), (rows, cols)), shape=(nodes, nodes))
     _, labels = connected_components(graph, directed=False)
     return pd.Series(labels[:n_files].astype(str), index=by_round.index, dtype="string", name="signature")

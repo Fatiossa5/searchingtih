@@ -179,7 +179,7 @@ def test_save_config_is_not_written_when_analysis_fails(tmp_path: Path) -> None:
     ["--imgsz", "-640"],
     ["--imgsz", "100000"],
     ["--image-size", "0x0"],
-    ["--image-size", "-5x10"],
+    ["--image-size=-5x10"],  # "=": before Python 3.14 argparse takes a separate "-5x10" for an option
     ["--algorithms", "not_an_algorithm"],
     ["--algorithms", " , , "],
 ])

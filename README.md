@@ -78,6 +78,8 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
 | TFRecord | `*.tfrecord` + `*label_map.pbtxt` | Kayıtlardaki gömülü görsel baytları çözülmez, yalnızca etiket alanları okunur |
 
 - Split klasör yapısı YOLO ile aynıdır (`train/`, `valid/`, `test/`); Roboflow dışa aktarımları doğrudan açılır.
+- Görsel ve etiket sayıları ayrı gösterilir: görseller dosya adlarından sayılır (açılmaz). Çok görselli
+  dosyalarda "etiket dosyası" sayısı, dosyadaki görsel kaydı sayısıdır.
 - Çok görselli dosyalarda (COCO, CreateML, CSV, TFRecord) bulgular görsel adı ve görseldeki nesne sırasıyla gösterilir;
   okunamayan kayıtlar dosya adı ve kayıt/satır numarasıyla listelenir.
 - XML dosyaları `DOCTYPE`/`ENTITY` içeriyorsa güvenlik gereği okunmaz; çok görselli dosyalar için boyut sınırı
@@ -111,8 +113,9 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
 
   Varsayılan seçim: `kmeans`, `isolation_forest`, `lof`, `pca`. Parametreler ve tohum (seed) Algoritmalar
   sayfasından değiştirilebilir. Bir algoritma hata verirse (ör. paket kurulu değilse) diğerleri çalışmaya devam eder.
-- **Öneri motoru:** her öneri bir önem düzeyi, kategori (veri kalitesi, sızıntı, split'ler, denge, boyut,
-  konum, arka plan, aykırı değerler), **gerekçe** ve ilgili dosya listesi taşır. Eşikler
+- **Öneri motoru:** her öneri bir düzey (öncelikli, geliştirilebilir, bilgi), kategori (veri kalitesi, sızıntı,
+  split'ler, denge, boyut, konum, arka plan, aykırı değerler), gözlem, ne yapılabileceğini söyleyen **öneri**,
+  **gerekçe** ve ilgili dosya listesi taşır. Eşikler
   `searchingtih/core/advisor/rules.yaml` dosyasındadır.
 - **Model ve parametre önerisi:** YOLO11 (veya YOLOv8) model boyutu, `imgsz`, batch (GPU belleği
   verilirse kesin değer, verilmezse aralık), epoch aralığı, patience ve varsayılandan farklı Ultralytics
@@ -123,13 +126,13 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   içeren bir veri seti yolu yerine `DATASET_FOLDER/data.yaml` yer tutucusu yazılır; böyle bir değer içeren
   ayarlar komuta eklenmez.
 - **Hazırlık puanı (0–100):** "Bu veri seti eğitime hazır mı?" sorusuna tek, açıklanabilir bir sayı. Puan
-  100'den başlar; hata/uyarı/bilgi düzeyindeki öneriler, geçersiz kutular, eğitimde atlanacak dosyalar,
+  100'den başlar; öncelikli, geliştirme ve bilgi amaçlı öneriler, geçersiz kutular, eğitimde atlanacak dosyalar,
   sınıf dengesizliği, az örnekli sınıflar, sızıntı, split dağılım farkı, eksik `valid` split'i ve az görsel
-  her biri üst sınırlı bir ceza düşer. Düzeyler: Eğitime hazır (≥ 85), Neredeyse hazır (≥ 65), İyileştirme
-  gerekli (≥ 40), Eğitime hazır değil; hata düzeyinde bir öneri varsa puan en fazla "Neredeyse hazır" olur.
+  her biri üst sınırlı bir ceza düşer. Düzeyler: Eğitime hazır (≥ 85), Neredeyse hazır (≥ 65), Biraz daha
+  iyileştirilebilir (≥ 40), Önce düzeltme gerekiyor; öncelikli bir öneri varsa puan en fazla "Neredeyse hazır" olur.
   Tüm ağırlıklar ve eşikler `rules.yaml` dosyasının `readiness:` bölümündedir. Puan ve nedenleri Sonuçlar
   sayfasında, geçmiş listesinde, CLI çıktısında ve JSON dışa aktarımında görünür (HTML raporda yoktur).
-- **Son analizden bu yana:** aynı veri seti daha önce analiz edildiyse Sonuçlar sayfası görsel, nesne,
+- **Son analizden bu yana:** aynı veri seti daha önce analiz edildiyse Sonuçlar sayfası etiket dosyası, nesne,
   sınıf ve hatalı satır sayılarındaki değişimi, çözülen/yeni önerileri ve hazırlık puanı farkını gösterir.
   Sınıflar kimlikle değil adla eşleştirilir (yeniden dışa aktarımda numaralar değişebilir).
 - **Model tahminleriyle etiket hatası avı (görselsiz):** eğittiğiniz modeli Ultralytics ile
@@ -204,7 +207,7 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   pencereye **sürükle-bırak** ile eklenir. Sonuç sayfaları, gösterilecek bir şey yokken ne yapılacağını
   söyleyen bir boş durum gösterir (klasör ekle / analiz et).
 - **Geçmiş (sol liste):** analiz edilen setler oturumlar arasında hatırlanır. Her satırda özet
-  (görsel ve sınıf sayısı, hazırlık puanı) ve son analiz tarihi yazar. Sağ tık menüsü: **Yeniden analiz et**,
+  (görsel, etiket dosyası ve sınıf sayısı, hazırlık puanı) ve son analiz tarihi yazar. Sağ tık menüsü: **Yeniden analiz et**,
   **Klasörü aç**, **Yolu kopyala**, **Listeden kaldır** (kayıtlı sonucu da siler).
 - **Arka planda analiz:** analiz ayrı bir süreçte (process) çalışır, bu yüzden büyük veri setlerinde de pencere
   takılmaz; sonuç önbelleğe de o süreçte yazılır. Analiz animasyonundaki **Arka planda
@@ -281,7 +284,7 @@ python -m searchingtih split <veri_seti> [seçenekler]
 | `--imgsz N` | Planlanan eğitim boyutu (varsayılan 640) |
 | `--gpu-vram GB` | GPU belleği (batch önerisi için) |
 | `--balance {median,half_max,ratio}` | Sınıf dengeleme hedefi |
-| `--no-image-check` | Görsel dosya adlarını karşılaştırmaz |
+| `--no-image-check` | Görsel dosya adlarını okumaz; görsel sayısı "–" görünür |
 | `--no-leakage` | Sızıntı analizini atlar |
 | `--json DOSYA` | Ayrıca makine tarafından okunabilir JSON özeti yazar |
 | `--csv KLASÖR` | Ayrıca sonuç tablolarını bu klasöre CSV olarak yazar |
@@ -445,7 +448,8 @@ bunları `i18n` ile çevirir.
 1. `searchingtih/core/advisor/rules_quality.py` veya `rules_dataset.py` içinde `@rule("<kural_id>")` ile
    işaretlenmiş, `Recommendation` listesi döndüren bir fonksiyon yazın.
 2. Eşikleri koda değil `rules.yaml` dosyasına koyun ve `ctx.rules[...]` ile okuyun.
-3. Her iki dil dosyasına `rec.<code>` (mesaj) ve `rec.<code>.why` (gerekçe) anahtarlarını ekleyin.
+3. Her iki dil dosyasına `rec.<code>` (gözlem), `rec.<code>.tip` (öneri) ve `rec.<code>.why` (gerekçe)
+   anahtarlarını ekleyin.
 
 ## Bilinen sınırlamalar
 

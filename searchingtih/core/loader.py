@@ -198,7 +198,8 @@ def _read_file(fmt: str, path: Path, layout: SplitLayout, root: Path, options: L
             result = formats.read_csv(raw.text, layout.name, rel, prefix, chars, max_issues)
         else:
             result = formats.read_tfrecord(raw, layout.name, rel, prefix, label_map, chars, max_issues)
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError,
+            OverflowError) as exc:
         # Safety net: the readers validate what they use, but one odd file must not stop the analysis.
         return Issue("annotation_file_invalid", Severity.ERROR, split=layout.name, file=rel,
                      params={"format": fmt, "reason": f"{type(exc).__name__}: {exc}"[:120]})
@@ -376,5 +377,5 @@ def load_dataset(path: str | Path, options: LoadOptions | None = None,
     if class_info is None:
         class_info = _infer_classes(boxes, issues)
 
-    return Dataset(root=root, name=root.name, classes=class_info, splits=layouts,
+    return Dataset(root=root, name=display_text(root.name), classes=class_info, splits=layouts,
                    boxes=boxes, files=files, issues=issues, format=fmt)

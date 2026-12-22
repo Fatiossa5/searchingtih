@@ -22,6 +22,7 @@ from searchingtih.gui.pages.other_pages import MAX_TABLE_ROWS, _split_name, data
 from searchingtih.gui.state import AppState
 from searchingtih.gui.widgets.common import DataTable, panel, truncated_text
 from searchingtih.gui.worker import BackgroundTask
+from searchingtih.report.commands import split_balance_text
 from searchingtih.report.render import check_output_path
 
 Translate = Callable[..., str]
@@ -57,7 +58,7 @@ class PredictionPanel(QWidget):
         self.folder: Path | None = None           # the predictions folder of the shown check (never written to)
         self.task = BackgroundTask(self)          # large prediction folders take seconds: off the UI thread
         self.task.finished.connect(self._show_check)
-        self.task.failed.connect(lambda key, params: (self._idle(), show_error(self, self.t, (key, params))))
+        self.task.failed.connect(self._on_failed)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         frame, inner, _ = panel(t("gui.predictions.title"))
@@ -137,16 +138,16 @@ class PredictionPanel(QWidget):
         if folder:
             self.start(Path(folder))
 
-    def _options(self) -> PredictionOptions:
+    def _options(self, max_class_id: int) -> PredictionOptions:
         return PredictionOptions(min_confidence=round(self.confidence.value(), 2),
-                                 match_iou=round(self.match_iou.value(), 2))
+                                 match_iou=round(self.match_iou.value(), 2), max_class_id=max_class_id)
 
     def start(self, folder: Path) -> bool:
         """Check in a worker thread; the outcome appears when it is done (the window stays usable)."""
         entry = self.state.current_entry()
         if entry is None or entry.result is None:
             return False
-        result, options = entry.result, self._options()
+        result, options = entry.result, self._options(entry.result.config.load.max_class_id)
         self.folder = folder
         started = self.task.start(lambda token: check_predictions(
             result.dataset, folder, options, valid_mask=result.validation.valid_mask, should_cancel=token))
@@ -159,6 +160,14 @@ class PredictionPanel(QWidget):
         entry = self.state.current_entry()
         self.choose.setEnabled(entry is not None and entry.result is not None)
 
+    def _on_failed(self, key: str, params: dict) -> None:
+        self._idle()
+        if self.check is None:
+            self.summary.setText("")
+        else:                                     # the earlier check is still in the table
+            self._show_check(self.check)
+        show_error(self, self.t, (key, params))
+
     def run(self, folder: Path) -> PredictionCheckResult | None:
         """Check the selected dataset's labels against the predictions in ``folder`` (waits for the outcome)."""
         entry = self.state.current_entry()
@@ -168,7 +177,7 @@ class PredictionPanel(QWidget):
         self.folder = folder
         try:
             with _Busy():
-                check = check_predictions(result.dataset, folder, self._options(),
+                check = check_predictions(result.dataset, folder, self._options(result.config.load.max_class_id),
                                           valid_mask=result.validation.valid_mask)
         except SearchingtihError as exc:
             show_error(self, self.t, exc)
@@ -314,11 +323,11 @@ class SplitPanel(QWidget):
         t, q = self.t, suggestion.quality
         lines = [t("gui.split.moved", moved=suggestion.n_moved, total=len(suggestion.assignment)),
                  t("gui.split.leakage", before=q.n_cross_split_groups_current, after=q.n_cross_split_groups_suggested),
-                 t("gui.split.balance", before=q.max_share_diff_pp_current, after=q.max_share_diff_pp_suggested)]
+                 split_balance_text(t, q)]
         lines += [t(i.message_key, **i.params) for i in suggestion.issues]
         self.summary.setText("\n".join(lines))
         sizes = suggestion.split_sizes
-        self.sizes.fill([t("report.col.split"), t("report.col.images"), t("report.col.images_pct"),
+        self.sizes.fill([t("report.col.split"), t("report.col.label_files"), t("report.col.label_files_pct"),
                          t("gui.split.target")],
                         [[_split_name(t, split), int(r.n_images), round(float(r.images_pct), 1),
                           round(float(r.target_pct), 1)] for split, r in sizes.iterrows()])

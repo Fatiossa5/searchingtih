@@ -78,6 +78,8 @@ analysis, algorithm and the report work the same way. The format used is shown o
 | TFRecord | `*.tfrecord` + `*label_map.pbtxt` | Embedded image bytes are never decoded; only label fields are read |
 
 - The split folder layout is the same as for YOLO (`train/`, `valid/`, `test/`); Roboflow exports open directly.
+- Images and labels are counted separately: images by file name (never opened). For multi-image files the
+  "label files" count is the number of image records in them.
 - For multi-image files (COCO, CreateML, CSV, TFRecord), findings show the image name and the object's position in
   that image; unreadable entries are listed with the file name and entry/row number.
 - XML files containing `DOCTYPE`/`ENTITY` are rejected for safety; the size limit for multi-image files is the
@@ -111,8 +113,9 @@ analysis, algorithm and the report work the same way. The format used is shown o
 
   Default selection: `kmeans`, `isolation_forest`, `lof`, `pca`. Parameters and the random seed can be changed
   on the Algorithms page. If one algorithm fails (e.g. its package is not installed) the others still run.
-- **Recommendation engine:** every recommendation has a severity, a category (data quality, leakage, splits,
-  balance, size, position, background, outliers), a **reason** and the related files. Thresholds live in
+- **Recommendation engine:** every recommendation has a level (priority, could be better, good to know), a
+  category (data quality, leakage, splits, balance, size, position, background, outliers), an observation, a
+  **suggestion** of what to do, a **reason** and the related files. Thresholds live in
   `searchingtih/core/advisor/rules.yaml`.
 - **Model and parameter advice:** YOLO11 (or YOLOv8) model size, `imgsz`, batch (exact value if GPU memory is
   given, otherwise a range), epoch range, patience and Ultralytics arguments that differ from the defaults;
@@ -123,13 +126,13 @@ analysis, algorithm and the report work the same way. The format used is shown o
   (`$ % ! ( ) & ; | < > ' "` etc.) is replaced by the placeholder `DATASET_FOLDER/data.yaml`; settings with
   such a value are left out of the command.
 - **Readiness score (0–100):** one explainable number for "is this dataset ready to train?". The score starts
-  at 100; error/warning/info recommendations, invalid boxes, files training would skip, class imbalance, classes
+  at 100; priority, improvement and informational recommendations, invalid boxes, files training would skip, class imbalance, classes
   with few objects, leakage, split distribution shift, a missing `valid` split and too few images each subtract a
-  capped penalty. Levels: Ready to train (≥ 85), Almost ready (≥ 65), Needs work (≥ 40), Not ready; with any
-  error-level recommendation the level is at best "Almost ready". All weights and thresholds live in the
+  capped penalty. Levels: Ready to train (≥ 85), Almost ready (≥ 65), Room for improvement (≥ 40), Needs fixes first; with any
+  priority recommendation the level is at best "Almost ready". All weights and thresholds live in the
   `readiness:` section of `rules.yaml`. The score and its reasons appear on the Results page, in the history
   list, in the CLI output and in the JSON export (not in the HTML report).
-- **Since the last analysis:** when a dataset was analysed before, the Results page shows the change in image,
+- **Since the last analysis:** when a dataset was analysed before, the Results page shows the change in label file,
   object, class and bad-line counts, resolved/new recommendations and the readiness score difference. Classes
   are matched by name, not by id (a re-export may renumber them).
 - **Label-error hunting with model predictions (no images):** run your trained model with Ultralytics
@@ -201,8 +204,8 @@ Running without arguments opens the app (if PySide6 is not installed the help te
 - **Getting started:** with no dataset loaded a welcome screen opens; folders are added with the `+` button,
   `Ctrl+O` or by **dragging and dropping** them onto the window. Result pages show an empty state that says what
   to do while there is nothing to show (add a folder / analyse).
-- **History (left list):** analysed datasets are remembered between sessions. Each row shows a summary (images
-  and classes, readiness score) and the date of the last analysis. Right-click menu: **Analyse again**,
+- **History (left list):** analysed datasets are remembered between sessions. Each row shows a summary (image,
+  label file and class counts, readiness score) and the date of the last analysis. Right-click menu: **Analyse again**,
   **Open folder**, **Copy path**, **Remove from list** (also deletes its stored result).
 - **Background analysis:** the analysis runs in a separate process, so the window stays smooth even on large
   datasets; that process also writes the result cache. With **Continue in background** on the
@@ -280,7 +283,7 @@ After writing the report, `analyze` also prints the readiness score and the reas
 | `--imgsz N` | Planned training image size (default 640) |
 | `--gpu-vram GB` | GPU memory (for the batch advice) |
 | `--balance {median,half_max,ratio}` | Class balancing target |
-| `--no-image-check` | Do not compare image file names |
+| `--no-image-check` | Do not list image file names; the image count shows "–" |
 | `--no-leakage` | Skip the leakage analysis |
 | `--json FILE` | Also write a machine-readable JSON summary |
 | `--csv FOLDER` | Also write the result tables as CSV files into this folder |
@@ -441,7 +444,8 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
 1. Write a function returning a list of `Recommendation` in `searchingtih/core/advisor/rules_quality.py` or
    `rules_dataset.py`, decorated with `@rule("<rule_id>")`.
 2. Put thresholds in `rules.yaml`, not in code, and read them via `ctx.rules[...]`.
-3. Add the `rec.<code>` (message) and `rec.<code>.why` (reason) keys to both locale files.
+3. Add the `rec.<code>` (observation), `rec.<code>.tip` (suggestion) and `rec.<code>.why` (reason) keys to both
+   locale files.
 
 ## Known limitations
 

@@ -121,6 +121,7 @@ class PredictionOptions:
         max_dir_depth: Maximum folder nesting below the predictions folder.
         read_workers: Threads used to read prediction files (I/O bound, like
             :attr:`LoadOptions.read_workers`).
+        max_class_id: Lines with a larger class id are malformed (:attr:`LoadOptions.max_class_id`).
     """
 
     min_confidence: float = 0.5
@@ -130,6 +131,7 @@ class PredictionOptions:
     max_file_bytes: int = LoadOptions.max_label_file_bytes
     max_dir_depth: int = LoadOptions.max_dir_depth
     read_workers: int = LoadOptions.read_workers
+    max_class_id: int = LoadOptions.max_class_id
 
     def __post_init__(self) -> None:
         _check_float(self, "min_confidence", 0.0, 1.0)
@@ -139,6 +141,7 @@ class PredictionOptions:
         _check_int(self, "max_file_bytes", 1, 1 << 30)
         _check_int(self, "max_dir_depth", 0, 64)
         _check_int(self, "read_workers", 1, 64)
+        _check_int(self, "max_class_id", 1, 1_000_000)
 
 
 @dataclass(frozen=True)
@@ -210,7 +213,7 @@ def _normalize(key: str) -> str:
     return key.casefold() if os.name == "nt" else key
 
 
-def _parse_line(text: str) -> tuple[int, tuple[float, float, float, float], float] | int | None:
+def _parse_line(text: str, max_class_id: int) -> tuple[int, tuple[float, float, float, float], float] | int | None:
     """Parse one prediction line.
 
     Returns:
@@ -225,7 +228,7 @@ def _parse_line(text: str) -> tuple[int, tuple[float, float, float, float], floa
         values = [float(token) for token in tokens[1:]]
     except ValueError:
         return None
-    if not (math.isfinite(number) and number.is_integer() and number >= 0):
+    if not (number.is_integer() and 0 <= number <= max_class_id):   # inf/nan are not integers
         return None
     if not all(math.isfinite(value) for value in values):
         return None
@@ -240,13 +243,13 @@ def _parse_line(text: str) -> tuple[int, tuple[float, float, float, float], floa
     return int(number), (x, y, w, h), confidence
 
 
-def _parse_file(text: str, file_id: int, rel: str, sink: _Predictions) -> None:
+def _parse_file(text: str, file_id: int, rel: str, sink: _Predictions, max_class_id: int) -> None:
     """Append the predictions of one file to ``sink``; count malformed lines."""
     for line_no, raw in enumerate(text.splitlines(), start=1):
         stripped = raw.strip()
         if not stripped:
             continue
-        parsed = _parse_line(stripped)
+        parsed = _parse_line(stripped, max_class_id)
         if parsed is None:
             sink.n_bad_lines += 1
             if sink.first_bad is None:
@@ -528,7 +531,7 @@ def check_predictions(dataset: Dataset, predictions_dir: Path, options: Predicti
             if isinstance(decoded, Issue):
                 issues.append(decoded)
                 continue
-            _parse_file(decoded.text, assigned[index], rels[index], sink)
+            _parse_file(decoded.text, assigned[index], rels[index], sink, options.max_class_id)
             matched_files.append(assigned[index])
 
     if sink.n_bad_lines:

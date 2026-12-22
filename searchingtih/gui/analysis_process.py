@@ -30,6 +30,7 @@ from searchingtih.core.cache import ResultCache, fingerprint
 from searchingtih.core.config import AnalysisConfig
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.pipeline import run_analysis
+from searchingtih.core.preload import preload_engine
 from searchingtih.core.progress import STAGES, ProgressEvent
 
 #: Share of the overall progress bar per stage (algorithms dominate on large datasets).
@@ -59,9 +60,10 @@ def process_main(conn: Connection) -> None:
 def serve(conn: Connection) -> None:
     """Process entry point: wait for one job, run it, report the outcome, exit.
 
-    The engine is imported when this module loads, i.e. before the job arrives. A closed pipe
+    The engine's libraries are loaded first, i.e. usually before the job arrives. A closed pipe
     (window gone, spare process no longer needed) ends the process quietly.
     """
+    preload_engine()
     try:
         path, config, cache_dir = conn.recv()
     except (EOFError, OSError):

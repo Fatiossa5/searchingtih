@@ -15,6 +15,7 @@ import yaml
 
 from searchingtih.core.advisor.model_advice import ModelAdvice, suggest_model
 from searchingtih.core.advisor.recommendation import CATEGORIES, AdvisorContext, Recommendation, registered_rules
+from searchingtih.core.class_names import YAML_ERRORS, yaml_has_alias
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.issues import Severity
 from searchingtih.core.options import AdvisorOptions
@@ -65,10 +66,10 @@ def _read_rules(path: str | Path | None) -> dict[str, Any]:
             if len(raw) > MAX_RULES_BYTES:
                 raise SearchingtihError("rules_invalid", detail="size")
             text = raw.decode("utf-8")
-        if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader)):
+        if yaml_has_alias(text):
             raise SearchingtihError("rules_invalid", detail="alias")
         data = yaml.safe_load(text)
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError, ValueError, TypeError) as exc:
+    except (OSError, *YAML_ERRORS) as exc:
         raise SearchingtihError("rules_invalid", detail=type(exc).__name__) from exc
     if not isinstance(data, dict):
         raise SearchingtihError("rules_invalid", detail="root")

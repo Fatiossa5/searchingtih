@@ -88,11 +88,13 @@ def position_bias(ctx: AdvisorContext) -> list[Recommendation]:
 
 @rule("background")
 def background(ctx: AdvisorContext) -> list[Recommendation]:
-    """Too few or too many background (empty-label) images in train."""
+    """Too few or too many background images in train: empty label files plus images without one (when the
+    images were listed), which training uses as background too."""
     summary = ctx.result.distribution.split_summary
     if TRAIN not in summary.index or not summary.at[TRAIN, "files"]:
         return []
-    pct = 100.0 * summary.at[TRAIN, "background_files"] / summary.at[TRAIN, "files"]
+    unlabeled = sum(i.code == "image_without_label" and i.split == TRAIN for i in ctx.result.dataset.issues)
+    pct = 100.0 * (summary.at[TRAIN, "background_files"] + unlabeled) / (summary.at[TRAIN, "files"] + unlabeled)
     rules = ctx.rules["background"]
     if pct < rules["min_pct"]:
         return [Recommendation("add_background_images", "background", Severity.INFO,
@@ -123,7 +125,8 @@ def outlier_boxes(ctx: AdvisorContext) -> list[Recommendation]:
     code = "review_outlier_boxes" if len(found) == 1 else "review_outlier_boxes_both"
     return [Recommendation(code, "outliers", Severity.INFO,
                            {"algorithm_key": f"algo.{found[0].algorithm}.name", "count": total,
-                            "both": len(both), "contamination": found[0].params.get("contamination_pct")},
+                            "both": len(both), "contamination": found[0].params.get("contamination_pct"),
+                            "contamination_2": found[-1].params.get("contamination_pct")},
                            files, total)]
 
 

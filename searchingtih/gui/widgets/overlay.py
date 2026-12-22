@@ -110,6 +110,11 @@ class AnalysisOverlay(QWidget):
             self._spin.start()
         self._appear()
 
+    def resume_motion(self) -> None:
+        """Turn the arc again after animations were held back (:meth:`show_running` during a rebuild)."""
+        if self._mode == "running" and not reduced_motion():
+            self._spin.start()
+
     def set_progress(self, fraction: float, detail: str) -> None:
         """Glide the progress ring to ``fraction`` (0–1) and show the current stage."""
         self._detail = detail

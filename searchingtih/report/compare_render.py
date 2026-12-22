@@ -19,8 +19,9 @@ from searchingtih.report.theme import LIGHT
 Translate = Callable[..., str]
 
 #: Table name → {column: i18n key}; a value starting with "=" is shown verbatim (dataset keys).
-OVERVIEW_COLUMNS = {"dataset": "compare.col.dataset", "n_images": "report.col.images", "n_boxes": "report.col.objects",
-                    "n_classes": "report.card.classes", "background_pct": "report.col.background",
+OVERVIEW_COLUMNS = {"dataset": "compare.col.dataset", "n_image_files": "report.col.image_files",
+                    "n_images": "report.col.label_files", "n_boxes": "report.col.objects",
+                    "n_classes": "report.card.classes", "background_pct": "compare.col.background_pct",
                     "boxes_per_image": "compare.col.boxes_per_image", "small_pct": "report.size.small_pct",
                     "n_bad_lines": "report.card.bad_lines", "resolution": "compare.col.resolution"}
 DIVERGENCE_COLUMNS = {"a": "compare.col.a", "b": "compare.col.b", "js_distance": "report.col.js",

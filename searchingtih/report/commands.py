@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 #: File names Ultralytics reads the dataset description from, in order of preference.
@@ -54,3 +55,14 @@ def training_command(result) -> str:
 def format_penalty(penalty: float) -> str:
     """A readiness penalty for display: whole points, one decimal below 1 (``0.5``, never ``0``)."""
     return f"{penalty:.1f}" if penalty < 1 else f"{penalty:.0f}"
+
+
+def split_balance_text(t, quality) -> str:
+    """The class-share line of a split suggestion (``quality``: its ``SplitQuality``) in the language of ``t``.
+
+    The deviation is undefined (NaN) while the training or every evaluation split has no objects.
+    """
+    before, after = quality.max_share_diff_pp_current, quality.max_share_diff_pp_suggested
+    if math.isnan(before) or math.isnan(after):
+        return t("gui.split.balance_unknown")
+    return t("gui.split.balance", before=before, after=after)

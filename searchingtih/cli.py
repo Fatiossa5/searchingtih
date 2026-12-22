@@ -17,9 +17,11 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import dataclasses
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from searchingtih import __version__
 from searchingtih.core.algorithms import is_available, list_algorithms
@@ -28,6 +30,15 @@ from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.options import BALANCING_TARGETS
 from searchingtih.core.progress import ProgressEvent
 from searchingtih.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES, Translator
+
+
+#: Control and text-direction characters a crafted file name could use to manipulate the terminal.
+_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _print(text: str, **kwargs: Any) -> None:
+    """``print`` without terminal control characters (names come from the data)."""
+    print(_UNSAFE.sub("\ufffd", text), **kwargs)
 
 
 def _image_size(text: str) -> tuple[int, int]:
@@ -124,7 +135,7 @@ def _progress_printer(t: Translator) -> Callable[[ProgressEvent], None]:
     def show(event: ProgressEvent) -> None:
         if event.stage != last["stage"]:
             last["stage"] = event.stage
-            print(f"  • {t.t(f'stage.{event.stage}')}", file=sys.stderr, flush=True)
+            _print(f"  • {t.t(f'stage.{event.stage}')}", file=sys.stderr, flush=True)
     return show
 
 
@@ -141,7 +152,8 @@ def _check_output_paths(out: Path, args: argparse.Namespace) -> None:
     if args.json:
         check_output_path(Path(args.json), [dataset], [out, *inputs], must_be_writable=True)
     if args.csv:
-        check_output_path(Path(args.csv), [dataset], [out, *inputs])
+        json_file = [Path(args.json)] if args.json else []
+        check_output_path(Path(args.csv), [dataset], [out, *inputs, *json_file])
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -156,16 +168,16 @@ def _analyze(args: argparse.Namespace) -> int:
     write_report(result, out, args.lang)
     if args.save_config:   # only after a successful analysis
         save_config(config, args.save_config)
-    print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=result.n_errors))
+    _print(t.t("cli.done", path=str(out), count=len(result.recommendations), errors=result.n_errors))
     _print_readiness(t, result)
     if args.json or args.csv:
         from searchingtih.report.export import write_csv, write_json
 
         if args.json:
-            print(t.t("cli.exported", path=str(write_json(result, Path(args.json), args.lang, [Path(args.path)]))))
+            _print(t.t("cli.exported", path=str(write_json(result, Path(args.json), args.lang, [Path(args.path)]))))
         if args.csv:
             write_csv(result, Path(args.csv), [Path(args.path)])
-            print(t.t("cli.exported", path=str(Path(args.csv).resolve())))
+            _print(t.t("cli.exported", path=str(Path(args.csv).resolve())))
     return 0
 
 
@@ -175,9 +187,9 @@ def _print_readiness(t: Translator, result) -> None:
     from searchingtih.report.commands import format_penalty
 
     readiness = compute_readiness(result)
-    print(t.t("cli.readiness", score=round(readiness.score), level=t.t(readiness.level_key)))
+    _print(t.t("cli.readiness", score=round(readiness.score), level=t.t(readiness.level_key)))
     for factor in readiness.factors:
-        print(f"  −{format_penalty(factor.penalty)}  {t.t(factor.key, **factor.params)}")
+        _print(f"  −{format_penalty(factor.penalty)}  {t.t(factor.key, **factor.params)}")
 
 
 def _predictions(args: argparse.Namespace) -> int:
@@ -195,42 +207,45 @@ def _predictions(args: argparse.Namespace) -> int:
     result = run_analysis(args.path, config)
     check = check_predictions(result.dataset, Path(args.predictions), options, valid_mask=result.validation.valid_mask)
     counts = check.findings["kind"].astype(str).value_counts()
-    print(t.t("gui.predictions.summary", files=check.n_matched_files, predictions=check.n_predictions,
+    _print(t.t("gui.predictions.summary", files=check.n_matched_files, predictions=check.n_predictions,
               unmatched=len(check.unmatched_prediction_files), without=check.files_without_predictions))
     for kind in KINDS:
-        print(f"  {t.t(f'predictions.kind.{kind}')}: {int(counts.get(kind, 0))}")
+        _print(f"  {t.t(f'predictions.kind.{kind}')}: {int(counts.get(kind, 0))}")
     for issue in check.issues:
-        print(f"  ! {t.t(issue.message_key, **issue.params)}")
+        _print(f"  ! {t.t(issue.message_key, **issue.params)}")
     for row in check.findings.head(max(0, args.limit)).itertuples():
         line = f":{int(row.line)}" if row.line >= 0 else ""
-        print(f"  {float(row.score):.2f}  {t.t(f'predictions.kind.{row.kind}')}  {row.file}{line}")
+        _print(f"  {float(row.score):.2f}  {t.t(f'predictions.kind.{row.kind}')}  {row.file}{line}")
     if args.csv:
-        print(t.t("cli.exported", path=str(export_rows(check.findings, Path(args.csv),
+        _print(t.t("cli.exported", path=str(export_rows(check.findings, Path(args.csv),
                                                        [Path(args.path), Path(args.predictions)]))))
     return 0
 
 
 def _split(args: argparse.Namespace) -> int:
     from searchingtih.core.pipeline import run_analysis
-    from searchingtih.core.split_suggest import SplitOptions, suggest_split, write_split_lists
+    from searchingtih.core.split_suggest import SplitOptions, check_split_output, suggest_split, write_split_lists
+    from searchingtih.report.commands import split_balance_text
 
     t = Translator(args.lang)
     options = SplitOptions(train_frac=args.train, val_frac=args.val, test_frac=args.test, seed=args.seed)
+    if args.out:   # before the (possibly long) analysis
+        check_split_output(Path(args.path), Path(args.out), overwrite=args.overwrite)
     config = AnalysisConfig(algorithms=AlgorithmSelection(enabled=()))   # leakage groups are needed, algorithms not
     result = run_analysis(args.path, config)
     suggestion = suggest_split(result, options)
     q = suggestion.quality
-    print(t.t("gui.split.moved", moved=suggestion.n_moved, total=len(suggestion.assignment)))
-    print(t.t("gui.split.leakage", before=q.n_cross_split_groups_current, after=q.n_cross_split_groups_suggested))
-    print(t.t("gui.split.balance", before=q.max_share_diff_pp_current, after=q.max_share_diff_pp_suggested))
+    _print(t.t("gui.split.moved", moved=suggestion.n_moved, total=len(suggestion.assignment)))
+    _print(t.t("gui.split.leakage", before=q.n_cross_split_groups_current, after=q.n_cross_split_groups_suggested))
+    _print(split_balance_text(t.t, q))
     for split, row in suggestion.split_sizes.iterrows():
-        print(f"  {t.t(f'split.{split}')}: {int(row.n_images)} ({float(row.images_pct):.1f} %)")
+        _print(f"  {t.t(f'split.{split}')}: {int(row.n_images)} ({float(row.images_pct):.1f} %)")
     issues = list(suggestion.issues)
     if args.out:
         paths = write_split_lists(result, suggestion, Path(args.out), overwrite=args.overwrite, issues=issues)
-        print(t.t("gui.split.written", path=str(paths["data"])))
+        _print(t.t("gui.split.written", path=str(paths["data"])))
     for issue in issues:
-        print(f"  ! {t.t(issue.message_key, **issue.params)}")
+        _print(f"  ! {t.t(issue.message_key, **issue.params)}")
     return 0
 
 
@@ -254,10 +269,10 @@ def _compare(args: argparse.Namespace) -> int:
     summaries = []
     for path in args.paths:
         if not args.quiet:
-            print(f"  • {Path(path).name}", file=sys.stderr, flush=True)
+            _print(f"  • {Path(path).name}", file=sys.stderr, flush=True)
         summaries.append(DatasetSummary.from_result(run_analysis(path, config)))
     write_compare_report(compare(summaries, options), out, args.lang)
-    print(t.t("compare.cli.done", path=str(out)))
+    _print(t.t("compare.cli.done", path=str(out)))
     return 0
 
 
@@ -265,7 +280,7 @@ def _list_algorithms(args: argparse.Namespace) -> int:
     t = Translator(args.lang)
     for algorithm in list_algorithms():
         mark = "" if is_available(algorithm) else f" ({t.t('cli.not_installed')})"
-        print(f"{algorithm.id:18s} {t.t(f'algo.{algorithm.id}.name')}{mark}\n{'':18s} {t.t(f'algo.{algorithm.id}.desc')}")
+        _print(f"{algorithm.id:18s} {t.t(f'algo.{algorithm.id}.name')}{mark}\n{'':18s} {t.t(f'algo.{algorithm.id}.desc')}")
     return 0
 
 
@@ -289,12 +304,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return handlers[args.command](args)
     except SearchingtihError as exc:
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
-        print(t.t("cli.error", message=t.t(exc.message_key, **exc.params)), file=sys.stderr)
+        _print(t.t("cli.error", message=t.t(exc.message_key, **exc.params)), file=sys.stderr)
         return 1
     except OSError as exc:   # unwritable output etc.: a message, never a traceback
         t = Translator(getattr(args, "lang", DEFAULT_LANGUAGE))
         message = t.t("error.write_failed", path=str(exc.filename or ""))
-        print(t.t("cli.error", message=f"{message} ({exc.strerror or type(exc).__name__})"), file=sys.stderr)
+        _print(t.t("cli.error", message=f"{message} ({exc.strerror or type(exc).__name__})"), file=sys.stderr)
         return 1
 
 

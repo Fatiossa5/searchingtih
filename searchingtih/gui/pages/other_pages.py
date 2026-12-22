@@ -139,9 +139,12 @@ class DatasetsPage(QWidget):
             text += "<br>" + html.escape(self.t("gui.datasets.classes", count=result.dataset.num_classes, source=source))
             text += "<br>" + html.escape(self.t("gui.datasets.format", format=self.t(f"format.{result.dataset.format}")))
             summary = result.distribution.split_summary
-            self.splits.fill([self.t("report.col.split"), self.t("report.col.images"), self.t("report.col.background"),
+            images = {name: layout.n_images for name, layout in result.dataset.splits.items()}
+            self.splits.fill([self.t("report.col.split"), self.t("report.col.image_files"),
+                              self.t("report.col.label_files"), self.t("report.col.background"),
                               self.t("report.col.objects")],
-                             [[_split_name(self.t, s), int(r.files), int(r.background_files), int(r.boxes)]
+                             [[_split_name(self.t, s), "–" if images.get(s) is None else images[s], int(r.files),
+                               int(r.background_files), int(r.boxes)]
                               for s, r in summary.iterrows()])
             issues = sorted(result.dataset.issues, key=lambda i: -i.severity.rank)[:MAX_TABLE_ROWS]
             self.issues.fill([self.t("report.col.severity"), self.t("report.col.split"), self.t("report.col.file"),

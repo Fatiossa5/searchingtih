@@ -90,6 +90,7 @@ class ToggleSwitch(QAbstractButton):
         super().__init__(parent)
         self.palette_ = palette
         self.setCheckable(True)
+        self.setFixedSize(self.sizeHint())          # never stretched by a form layout
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._position = 0.0
         self._anim = QVariantAnimation(self)        # one animation, restarted on every toggle

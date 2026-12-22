@@ -432,7 +432,8 @@ def test_prefs_and_summaries_survive_a_restart(app, tmp_path: Path) -> None:
     state = AppState(language="en")
     first = state.add_dataset(tmp_path / "one")
     state.add_dataset(tmp_path / "two")
-    summary = {"analyzed_at": "2026-12-01T10:30+03:00", "images": 120, "classes": 3, "errors": 2, "score": 71.5}
+    summary = {"analyzed_at": "2026-12-01T10:30+03:00", "images": 120, "labels": 118, "classes": 3,
+               "errors": 2, "score": 71.5}
     first.summary = dict(summary)
     state.set_prefs(True, False)
     settings = _settings(tmp_path)
@@ -466,8 +467,8 @@ def test_summaries_with_wrong_types_are_dropped(app, tmp_path: Path, bad) -> Non
 
 def test_summaries_keep_valid_fields_when_some_are_missing(app, tmp_path: Path) -> None:
     """A partial summary keeps its valid fields (int score is widened to float)."""
-    state = _restore_with(tmp_path, {"images": 7, "score": 80, "classes": "x"})
-    assert state.datasets[0].summary == {"images": 7, "score": 80.0}
+    state = _restore_with(tmp_path, {"images": 7, "labels": 6, "score": 80, "classes": "x"})
+    assert state.datasets[0].summary == {"images": 7, "labels": 6, "score": 80.0}
     assert set(state.datasets[0].summary) <= set(SUMMARY_FIELDS)
 
 
@@ -825,14 +826,14 @@ def test_dashboard_settings_file_errors(app, widgets, tmp_path: Path, monkeypatc
 
 
 # ---------------------------------------------------------------------------------------------- results_page.py
-def test_results_page_six_cards_and_readiness(app, widgets, analysed) -> None:
-    """Six summary cards; the readiness card shows 'score/100' and its tooltip the level plus one line per factor."""
+def test_results_page_cards_and_readiness(app, widgets, analysed) -> None:
+    """Seven summary cards; the readiness card shows 'score/100' and its tooltip the level plus one line per factor."""
     set_reduced_motion(True)                 # counting cards show their final value at once
     root, result = analysed[0]
     page = ResultsPage(_state(analysed[0]), T)
     widgets.append(page)
     readiness = compute_readiness(result)
-    assert len(page.findChildren(StatCard)) == 6
+    assert len(page.findChildren(StatCard)) == 7
     assert page.card_ready.label.text() == T("gui.card.readiness")
     assert page.card_ready.value.text() == T("gui.card.readiness_value", score=int(round(readiness.score)))
     tooltip = page.card_ready.toolTip()            # HTML-escaped (class names come from the data)

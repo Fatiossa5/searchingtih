@@ -9,17 +9,19 @@ spread (Ashman's D above ``ashman_d_min``). Components that are not separated ar
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-from sklearn.mixture import GaussianMixture
 
 from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec,
                                                iter_class_samples, largest_class_size)
 from searchingtih.core.algorithms.features import box_shape_features
 from searchingtih.core.algorithms.registry import register
 from searchingtih.core.errors import SearchingtihError
+
+if TYPE_CHECKING:
+    from sklearn.mixture import GaussianMixture
 
 CLASS_COLUMNS: tuple[str, ...] = ("class_id", "n", "modes", "size_ratio_p90_p10")
 MODE_COLUMNS: tuple[str, ...] = ("class_id", "mode", "width_px", "height_px", "weight_pct")
@@ -29,6 +31,8 @@ _VALLEY_STEPS = 64
 
 def _best_mixture(sizes: np.ndarray, max_components: int, seed: int) -> GaussianMixture:
     """Mixture with the lowest BIC among 1..max_components components."""
+    from sklearn.mixture import GaussianMixture  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     best: tuple[float, GaussianMixture] | None = None
     for n in range(1, max_components + 1):
         model = GaussianMixture(n_components=n, random_state=seed, init_params="k-means++").fit(sizes)

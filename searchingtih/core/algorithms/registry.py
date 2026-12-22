@@ -15,6 +15,7 @@ from typing import Any
 
 from searchingtih.core.algorithms.base import Algorithm, AlgorithmContext, AlgorithmResult
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.core.preload import preload_engine
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,8 @@ def run_algorithms(algorithm_ids: Sequence[str], context: AlgorithmContext,
     """
     params = params or {}
     plan = [(get_algorithm(i), get_algorithm(i).resolve_params(params.get(i))) for i in algorithm_ids]
+    if plan:
+        preload_engine()                 # not part of the first algorithm's duration
     results: list[AlgorithmResult] = []
     for index, (algorithm, resolved) in enumerate(plan):
         context.check_cancel()

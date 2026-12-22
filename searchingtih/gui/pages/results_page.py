@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QTex
 
 from searchingtih.core.advisor.diff import AnalysisDiff, diff_results
 from searchingtih.core.advisor.readiness import Readiness, compute_readiness
-from searchingtih.gui.pages.other_pages import (MAX_TABLE_ROWS, SEVERITY_ICON, _split_name, dataset_roots,
+from searchingtih.gui.pages.other_pages import (MAX_TABLE_ROWS, _split_name, dataset_roots,
                                                 save_rows)
 from searchingtih.gui.state import AppState
 from searchingtih.gui.theme import UiPalette, chart_theme, resolve
@@ -26,6 +26,7 @@ from searchingtih.gui.widgets.common import ChartView, DataTable, DonutView, Emp
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
 from searchingtih.report import charts
 from searchingtih.report.commands import format_penalty, training_command
+from searchingtih.report.render import LEVEL_ICON
 
 Translate = Callable[..., str]
 
@@ -87,9 +88,9 @@ class ResultsPage(QWidget):
     def _summary_panel(self) -> QWidget:
         frame, layout, _ = panel(self.t("gui.dashboard.summary"))
         cards = QHBoxLayout()
-        self.card_ready, self.card_images, self.card_objects, self.card_classes, self.card_bad, self.card_recs = (
-            StatCard() for _ in range(6))
-        for card in (self.card_ready, self.card_images, self.card_objects, self.card_classes, self.card_bad,
+        (self.card_ready, self.card_images, self.card_labels, self.card_objects, self.card_classes, self.card_bad,
+         self.card_recs) = (StatCard() for _ in range(7))
+        for card in (self.card_ready, self.card_images, self.card_labels, self.card_objects, self.card_classes, self.card_bad,
                      self.card_recs):
             cards.addWidget(card)
         layout.addLayout(cards)
@@ -184,6 +185,7 @@ class ResultsPage(QWidget):
         t = self.t
         self._readiness, self._diff = None, None
         for card, key in ((self.card_ready, "gui.card.readiness"), (self.card_images, "gui.card.images"),
+                          (self.card_labels, "gui.card.label_files"),
                           (self.card_objects, "gui.card.objects"),
                           (self.card_classes, "gui.card.classes"), (self.card_bad, "gui.card.bad_lines"),
                           (self.card_recs, "gui.card.recommendations")):
@@ -210,7 +212,12 @@ class ResultsPage(QWidget):
         self.card_ready.setToolTip(plain_tip("\n".join([t(readiness.level_key)] + [
             f"−{format_penalty(f.penalty)}: {t(f.key, **f.params)}" for f in readiness.factors])))
         boxes = int(result.distribution.split_summary["boxes"].sum())
-        self.card_images.set_count(t("gui.card.images"), result.dataset.num_label_files, _number)
+        images = result.dataset.num_images
+        if images is None:                       # no image folder, or the file-name check is off
+            self.card_images.set(t("gui.card.images"), "–")
+        else:
+            self.card_images.set_count(t("gui.card.images"), images, _number)
+        self.card_labels.set_count(t("gui.card.label_files"), result.dataset.num_label_files, _number)
         self.card_objects.set_count(t("gui.card.objects"), boxes, _number)
         self.card_classes.set_count(t("gui.card.classes"), result.dataset.num_classes)
         self.card_bad.set_count(t("gui.card.bad_lines"), result.validation.n_bad_lines, _number)
@@ -297,7 +304,7 @@ class ResultsPage(QWidget):
 
     def _recommendations_html(self, result) -> str:
         palette = self.palette
-        colors = {"error": palette.error, "warning": palette.warning, "info": palette.info}
+        colors = {"error": palette.warning, "warning": palette.info, "info": palette.muted}   # advice, not alarms
         muted = palette.muted
         parts = [self._readiness_html(), self._diff_html()]
         for index, rec in enumerate(result.recommendations):
@@ -310,8 +317,10 @@ class ResultsPage(QWidget):
                        if rec.files else "")
             parts.append(
                 f"<div style='margin:10px 0;padding:8px 12px;border-left:4px solid {colors[sev]}'>"
-                f"<b style='color:{colors[sev]}'>{SEVERITY_ICON[sev]} {html.escape(self.t(f'severity.{sev}'))}</b> "
+                f"<b style='color:{colors[sev]}'>{LEVEL_ICON[sev]} {html.escape(self.t(f'rec.level.{sev}'))}</b> "
                 f"<b>{html.escape(self.t(rec.message_key, **rec.params))}</b><br>"
+                f"<b style='color:{palette.info}'>{html.escape(self.t('report.tip'))}</b> "
+                f"{html.escape(self.t(rec.tip_key, **rec.params))}<br>"
                 f"<span style='color:{muted}'>{html.escape(self.t('report.why'))} "
                 f"{html.escape(self.t(rec.reason_key, **rec.params))}</span>"
                 + (f"<ul>{files}</ul>" if files else "")

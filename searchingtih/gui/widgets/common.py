@@ -5,16 +5,19 @@ from __future__ import annotations
 import html
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import shiboken6
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton,
-                               QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
+                               QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from searchingtih.gui.widgets.animation import count_up
 from searchingtih.gui.widgets.files import copy_text, dataset_file, reveal
+
+if TYPE_CHECKING:            # matplotlib is loaded when the first chart is drawn: the window opens faster
+    from matplotlib.figure import Figure
 
 CELL_SLACK_PX = 12   # extra column width: text drawn at fractional DPI (125 %) is a few px wider than measured
 #: A donut chart gets at least this much width (px); narrower canvases wrap the donuts into rows.
@@ -74,6 +77,25 @@ class StatCard(QFrame):
         count_up(self, value, lambda v: self.value.setText(fmt(v)))
 
 
+#: Width of the input in a :func:`setting_row` (px).
+FIELD_PX = 150
+
+
+def setting_row(text: str, field: QWidget) -> QWidget:
+    """'label …… input' row; the label wraps in a narrow panel instead of widening the page."""
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setBuddy(field)
+    if not isinstance(field, QAbstractButton):     # a switch keeps its own size
+        field.setFixedWidth(FIELD_PX)
+    layout.addWidget(label, 1)
+    layout.addWidget(field, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    return row
+
+
 #: Views waiting to draw their chart; one is drawn per event-loop turn (see :func:`_queue_draw`).
 _DRAW_QUEUE: list[ChartView] = []
 
@@ -85,6 +107,11 @@ def _queue_draw(view: ChartView) -> None:
         _DRAW_QUEUE.append(view)
     if len(_DRAW_QUEUE) == 1:
         QTimer.singleShot(0, _draw_next)
+
+
+def charts_pending() -> bool:
+    """True while a visible chart still waits to be drawn."""
+    return any(shiboken6.isValid(view) and view.isVisible() for view in _DRAW_QUEUE)
 
 
 def _draw_next() -> None:
@@ -141,8 +168,13 @@ class ChartView(QWidget):
             self.set_figure(build())
 
     def set_figure(self, figure: Figure) -> None:
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg  # noqa: PLC0415 - loaded with the first chart
+        from matplotlib.colors import to_hex  # noqa: PLC0415
+
         self._pending = None
         canvas = FigureCanvasQTAgg(figure)
+        # Behind the picture: at fractional screen scales a white line showed at the canvas edge otherwise.
+        canvas.setPalette(QPalette(QColor(to_hex(figure.get_facecolor()))))
         canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         # A figure canvas defaults to its figure size as minimum; let layouts shrink it instead of overflowing.
         canvas.setMinimumSize(160, 220)

@@ -8,14 +8,15 @@ in a Qt canvas. Labels come from the caller's translator; nothing is hard-coded.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.ticker import FuncFormatter, NullFormatter
-from matplotlib.figure import Figure
 
 from searchingtih.report.theme import LIGHT, ChartTheme
+
+if TYPE_CHECKING:            # matplotlib is loaded when the first chart is drawn: the window opens faster
+    from matplotlib.figure import Figure
 
 #: ``t(key, **params) -> str`` translator function.
 Translate = Callable[..., str]
@@ -42,14 +43,30 @@ def label(text: object) -> str:
     return value.replace("$", r"\$")
 
 
+def _new_figure(theme: ChartTheme, figsize: tuple[float, float]) -> Figure:
+    """An empty figure in the theme's colors with the layout engine every chart uses."""
+    from matplotlib.figure import Figure  # noqa: PLC0415 - loaded with the first chart
+
+    return Figure(figsize=figsize, dpi=100, facecolor=theme.surface, layout="constrained")
+
+
+def _sequential(theme: ChartTheme) -> Any:
+    """The theme's sequential color map (heat maps)."""
+    from matplotlib.colors import LinearSegmentedColormap  # noqa: PLC0415 - loaded with the first chart
+
+    return LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+
+
 def _plain_log_axis(axis) -> None:
     """Log-axis ticks as plain numbers (no mathtext powers)."""
+    from matplotlib.ticker import FuncFormatter, NullFormatter  # noqa: PLC0415 - loaded with the first chart
+
     axis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     axis.set_minor_formatter(NullFormatter())
 
 
 def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple[Figure, object]:
-    fig = Figure(figsize=(width, height), dpi=100, facecolor=theme.surface, layout="constrained")
+    fig = _new_figure(theme, figsize=(width, height))
     ax = fig.add_subplot(1, 1, 1)
     ax.set_facecolor(theme.surface)
     for side in ("top", "right"):
@@ -67,8 +84,10 @@ def _figure(theme: ChartTheme, width: float = 7.0, height: float = 3.6) -> tuple
 def _legend(ax, theme: ChartTheme) -> None:
     """One-row legend above the plot area (never covers data)."""
     count = len(ax.get_legend_handles_labels()[0])
+    if count == 0:      # nothing drawn (dataset without labels): matplotlib would warn on stderr
+        return
     legend = ax.legend(frameon=False, fontsize=8.5, loc="lower left", bbox_to_anchor=(0.0, 1.0),
-                       ncol=max(1, count), borderaxespad=0.2, handlelength=1.2, columnspacing=1.2)
+                       ncol=count, borderaxespad=0.2, handlelength=1.2, columnspacing=1.2)
     for text in legend.get_texts():
         text.set_color(theme.ink_secondary)
 
@@ -147,8 +166,7 @@ def class_donut(class_boxes: pd.DataFrame, names: Sequence[str], splits: Sequenc
     count = max(1, len(splits))
     cols = max(1, min(count, columns or count))
     rows = -(-count // cols)
-    fig = Figure(figsize=(max(3.4, 2.9 * cols), 0.9 + 3.0 * rows), dpi=100, facecolor=theme.surface,
-                 layout="constrained")
+    fig = _new_figure(theme, figsize=(max(3.4, 2.9 * cols), 0.9 + 3.0 * rows))
     axes = fig.subplots(rows, cols, squeeze=False).ravel()
     for ax in axes[len(splits):]:
         ax.set_visible(False)      # empty cells of the last row
@@ -200,9 +218,9 @@ def boxes_per_image(hist: pd.DataFrame, splits: Sequence[str], t: Translate, the
 
 def center_heatmap(heatmap: np.ndarray, t: Translate, theme: ChartTheme = LIGHT, size: float = 3.6) -> Figure:
     """Box-center density on the image plane (row 0 = image top)."""
-    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
+    fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    cmap = _sequential(theme)
     image = ax.imshow(heatmap, cmap=cmap, extent=(0, 1, 1, 0), interpolation="nearest", aspect="equal")
     ax.set_xticks([0, 0.5, 1]), ax.set_yticks([0, 0.5, 1])
     ax.tick_params(colors=theme.ink_secondary, labelsize=8, length=0)
@@ -273,9 +291,9 @@ def cooccurrence(matrix: pd.DataFrame, names: Sequence[str], t: Translate, theme
     sub = pd.DataFrame(values, index=sub.index, columns=sub.columns)
     labels = [label(names[i]) if i < len(names) else str(i) for i in sub.index]
     size = max(3.6, 0.32 * len(labels) + 1.8)
-    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
+    fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    cmap = _sequential(theme)
     image = ax.imshow(sub.to_numpy(), cmap=cmap, interpolation="nearest")
     ax.set_xticks(range(len(labels)), labels, rotation=60, ha="right", fontsize=7.5, color=theme.ink)
     ax.set_yticks(range(len(labels)), labels, fontsize=7.5, color=theme.ink)
@@ -362,9 +380,9 @@ def divergence_matrix(divergence: pd.DataFrame, keys: Sequence[str], t: Translat
     for row in divergence.itertuples():
         values[index[row.a], index[row.b]] = values[index[row.b], index[row.a]] = row.js_distance
     size = max(3.2, 0.5 * len(keys) + 2.0)
-    fig = Figure(figsize=(size + 0.8, size), dpi=100, facecolor=theme.surface, layout="constrained")
+    fig = _new_figure(theme, figsize=(size + 0.8, size))
     ax = fig.add_subplot(1, 1, 1)
-    cmap = LinearSegmentedColormap.from_list("seq", list(theme.sequential))
+    cmap = _sequential(theme)
     image = ax.imshow(values, cmap=cmap, vmin=0.0, vmax=max(0.3, float(values.max())))
     labels = [label(k) for k in keys]
     ax.set_xticks(range(len(keys)), labels, rotation=45, ha="right", fontsize=8, color=theme.ink)

@@ -23,7 +23,7 @@ from searchingtih.i18n import SUPPORTED_LANGUAGES
 #: Report history entries kept between sessions.
 MAX_HISTORY = 50
 #: Keys of a dataset's saved summary (see ``DatasetEntry.summary``) and their types.
-SUMMARY_FIELDS = {"analyzed_at": str, "images": int, "classes": int, "errors": int, "score": float}
+SUMMARY_FIELDS = {"analyzed_at": str, "images": int, "labels": int, "classes": int, "errors": int, "score": float}
 #: Longest text summary field kept (an ISO timestamp is 25 characters).
 MAX_SUMMARY_TEXT = 40
 
@@ -59,6 +59,8 @@ def _summary(raw: object) -> dict:
         elif kind is str and isinstance(value, str):
             if len(value) <= MAX_SUMMARY_TEXT:
                 clean[key] = value
+    if "labels" not in clean and "images" in clean:     # up to 0.3.0 "images" was the number of label files
+        clean["labels"] = clean.pop("images")
     return clean
 
 

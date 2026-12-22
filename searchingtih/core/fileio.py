@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import os
-import tempfile
+import secrets
 from pathlib import Path
 
 
 def write_atomic(path: Path, text: str) -> None:
     """Write UTF-8 text via a uniquely named temporary file in the same folder + replace.
 
-    The temporary name never collides with an existing file and never stays behind.
+    The temporary name never collides with an existing file and never stays behind. The file gets the
+    user's normal permissions (``tempfile`` would make it private, unreadable for e.g. a web server).
     """
     path = Path(path)
-    handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = path.parent / f".{path.name}.{secrets.token_hex(4)}.tmp"
+    stream = open(temporary, "x", encoding="utf-8", newline="")   # "x": never an existing file or link
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+        with stream:
             stream.write(text)
         os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise

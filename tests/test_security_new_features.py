@@ -120,9 +120,9 @@ def test_saved_summary_with_nan_does_not_break_the_window(tmp_path: Path) -> Non
     folder.mkdir()
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     settings.setValue("datasets", [str(folder)])
-    settings.setValue("summaries", json.dumps({str(folder): {"images": 3}}).replace("3}", '3, "score": NaN}'))
+    settings.setValue("summaries", json.dumps({str(folder): {"images": 4, "labels": 3}}).replace("3}", '3, "score": NaN}'))
     state = restore_state(settings)
-    assert state.datasets[0].summary == {"images": 3}
+    assert state.datasets[0].summary == {"images": 4, "labels": 3}
     window = MainWindow(state)          # builds the history rows from the summary
     window.close()
     app.processEvents()

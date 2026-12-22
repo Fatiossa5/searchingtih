@@ -10,8 +10,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
-from sklearn.neighbors import LocalOutlierFactor
 
 from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec,
                                                iter_class_samples, largest_class_size, sample_rows, sampled_from)
@@ -49,6 +47,8 @@ class IsolationForestOutliers(Algorithm):
     params = (ParamSpec("contamination_pct", "float", 1.0, 0.1, 20.0),)
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
+        from sklearn.ensemble import IsolationForest  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
         boxes = context.valid_boxes()
         if len(boxes) < MIN_BOXES:
             raise SearchingtihError("not_enough_data", needed=MIN_BOXES, available=len(boxes))
@@ -82,6 +82,8 @@ class ClassLocalOutliers(Algorithm):
     )
 
     def run(self, context: AlgorithmContext, params: dict[str, Any]) -> AlgorithmResult:
+        from sklearn.neighbors import LocalOutlierFactor  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
         boxes = context.valid_boxes()
         k = params["n_neighbors"]
         found_rows: list[np.ndarray] = []

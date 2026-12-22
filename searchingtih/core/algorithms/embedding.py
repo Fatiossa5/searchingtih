@@ -16,10 +16,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE
-from sklearn.neighbors import NearestNeighbors
-from threadpoolctl import threadpool_limits
 
 from searchingtih.core.algorithms.base import (Algorithm, AlgorithmContext, AlgorithmResult, ParamSpec, sample_rows,
                                                sampled_from)
@@ -57,6 +53,8 @@ def _ood(raw: np.ndarray, index: pd.DataFrame, percentile: float, rng: np.random
     Features are scaled with **training** statistics only, so a shifted evaluation split cannot
     hide its own shift by changing the scale.
     """
+    from sklearn.neighbors import NearestNeighbors  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     is_train = (index["split"] == TRAIN).to_numpy()
     if is_train.sum() < 2 or is_train.all():
         return _OODOutcome(_empty_ood(), 0, float("nan"), False)
@@ -148,6 +146,8 @@ class PCAEmbedding(_Embedding):
     params = (_OOD_PARAM,)
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
+        from sklearn.decomposition import PCA  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
         components = min(2, matrix.shape[1], matrix.shape[0])
         coords = PCA(n_components=components, random_state=seed).fit_transform(matrix)
         return coords if components == 2 else np.column_stack([coords, np.zeros(len(coords))])
@@ -163,6 +163,9 @@ class TSNEEmbedding(_Embedding):
     params = (ParamSpec("perplexity", "float", 30.0, 2.0, 100.0), _OOD_PARAM)
 
     def embed(self, matrix: np.ndarray, params: dict[str, Any], seed: int) -> np.ndarray:
+        from sklearn.manifold import TSNE  # noqa: PLC0415 - loaded on first use, see core/preload.py
+        from threadpoolctl import threadpool_limits  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
         perplexity = min(params["perplexity"], max(1.0, (len(matrix) - 1) / 3.0))
         # Bounded iterations and threads: unbounded OpenMP threads made run time swing 14–84 s on busy machines.
         with threadpool_limits(limits=TSNE_THREADS):

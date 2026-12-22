@@ -90,6 +90,7 @@ class SplitLayout:
         label_files: Label files found (sorted, inside the dataset root).
         image_keys: Image paths relative to ``images_dir`` without extension, used only to
             match labels by *name*. ``None`` when the check is disabled or no images dir exists.
+        n_images: Image files found by the same listing (``None`` like ``image_keys``).
     """
 
     name: str
@@ -98,6 +99,7 @@ class SplitLayout:
     images_dir: Path | None
     label_files: list[Path] = field(default_factory=list)
     image_keys: frozenset[str] | None = None
+    n_images: int | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,12 @@ class Dataset:
     def num_label_files(self) -> int:
         """Total number of label files (≈ annotated images) across splits."""
         return len(self.files)
+
+    @property
+    def num_images(self) -> int | None:
+        """Image files across splits, counted by name; ``None`` unless every split was listed."""
+        counts = [layout.n_images for layout in self.splits.values()]
+        return None if None in counts else sum(counts)
 
     @property
     def num_boxes(self) -> int:

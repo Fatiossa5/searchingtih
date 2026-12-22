@@ -29,7 +29,7 @@ from searchingtih.core.stats import homogeneity, shift_level
 if TYPE_CHECKING:
     from searchingtih.core.pipeline import AnalysisResult
 
-OVERVIEW_COLUMNS: tuple[str, ...] = ("n_images", "n_boxes", "n_classes", "background_pct",
+OVERVIEW_COLUMNS: tuple[str, ...] = ("n_image_files", "n_images", "n_boxes", "n_classes", "background_pct",
                                      "boxes_per_image", "small_pct", "n_bad_lines", "image_width", "image_height")
 #: Columns of :attr:`ComparisonResult.size_pct` (percent of training-split boxes, training scale).
 SIZE_PCT_COLUMNS: tuple[str, ...] = ("small_pct", "medium_pct", "large_pct", "tiny_pct")
@@ -90,7 +90,9 @@ class DatasetSummary:
         buckets = geometry.overall["train_size_buckets"]
         per_image = dist.boxes_per_image
         mean = float(per_image.at[TRAIN, "mean"]) if TRAIN in per_image.index else float("nan")
+        image_files = result.dataset.num_images
         overview = {
+            "n_image_files": float("nan") if image_files is None else image_files,
             "n_images": files, "n_boxes": int(summary["boxes"].sum()), "n_classes": result.dataset.num_classes,
             "background_pct": percent(int(summary["background_files"].sum()), files),
             "boxes_per_image": mean, "small_pct": float(buckets["small_pct"]) if buckets["n"] else 0.0,

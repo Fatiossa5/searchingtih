@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from searchingtih.core.advisor.readiness import compute_readiness
+from searchingtih.core.discovery import display_text
 from searchingtih.core.errors import SearchingtihError
 from searchingtih.core.fileio import write_atomic
 from searchingtih.core.pipeline import AnalysisResult
@@ -147,10 +148,10 @@ def _json_summary(result: AnalysisResult, language: str) -> dict[str, Any]:
         "tool_version": result.tool_version,
         "created_at": result.created_at,
         "language": tr.language,
-        "dataset": {"name": dataset.name, "root": str(dataset.root), "format": dataset.format,
+        "dataset": {"name": dataset.name, "root": display_text(str(dataset.root)), "format": dataset.format,
                     "class_source": dataset.classes.source},
         "classes": [{"class_id": i, "name": name} for i, name in enumerate(dataset.class_names)],
-        "summary": {"n_label_files": dataset.num_label_files, "n_objects": int(validation.valid_mask.sum()),
+        "summary": {"n_images": dataset.num_images, "n_label_files": dataset.num_label_files, "n_objects": int(validation.valid_mask.sum()),
                     "n_classes": dataset.num_classes, "n_bad_lines": validation.n_bad_lines,
                     "n_dropped_files": len(validation.dropped_file_ids),
                     "n_background_files": int(summary["background_files"].sum()),
@@ -161,7 +162,8 @@ def _json_summary(result: AnalysisResult, language: str) -> dict[str, Any]:
                        "n_invalid_boxes": validation.n_invalid_boxes, "n_format_errors": validation.n_format_errors},
         "recommendations": [{
             "code": rec.code, "category": rec.category, "severity": rec.severity.value, "params": rec.params,
-            "message": tr.t(rec.message_key, **rec.params), "reason": tr.t(rec.reason_key, **rec.params),
+            "message": tr.t(rec.message_key, **rec.params), "tip": tr.t(rec.tip_key, **rec.params),
+            "reason": tr.t(rec.reason_key, **rec.params),
             "files": rec.files, "n_files": rec.n_files} for rec in result.recommendations],
         "model_advice": None if advice is None else {
             "model": advice.model, "imgsz": advice.imgsz, "imgsz_alternatives": advice.imgsz_alternatives,

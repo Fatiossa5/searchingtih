@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-import matplotlib
 import numpy as np
 import pandas as pd
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -33,12 +32,15 @@ MAX_FILES_PER_REC = 20
 MAX_CLASS_HEATMAPS = 6
 #: Recommendations of one kind shown in full; further ones are listed compactly under the last one.
 MAX_SAME_CODE = 3
-SEVERITY_ICON = {"error": "✖", "warning": "▲", "info": "●"}
+#: Recommendations are advice, not alarms: neutral marks instead of the error/warning signs.
+LEVEL_ICON = {"error": "◆", "warning": "◇", "info": "●"}
 
 
 def svg_markup(fig) -> Markup:
     """Serialize a Figure as inline SVG (matplotlib escapes all text it writes)."""
     buffer = io.StringIO()
+    import matplotlib  # noqa: PLC0415 - loaded with the first chart
+
     with matplotlib.rc_context(_SVG_RC):
         fig.savefig(buffer, format="svg", facecolor=fig.get_facecolor(),
                     metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
@@ -106,7 +108,8 @@ class _Builder:
         r = self.r
         return {
             "cards": [
-                (self.t("report.card.images"), fmt_cell(r.dataset.num_label_files)),
+                (self.t("report.card.images"), fmt_cell(r.dataset.num_images)),
+                (self.t("report.card.label_files"), fmt_cell(r.dataset.num_label_files)),
                 (self.t("report.card.objects"), fmt_cell(int(r.validation.valid_mask.sum()))),
                 (self.t("report.card.classes"), fmt_cell(r.dataset.num_classes)),
                 (self.t("report.card.bad_lines"), fmt_cell(r.validation.n_bad_lines)),
@@ -114,9 +117,12 @@ class _Builder:
                 (self.t("report.card.recommendations"), fmt_cell(len(r.recommendations))),
             ],
             "splits": self.table(
-                r.distribution.split_summary.reset_index().assign(split=lambda d: d["split"].map(lambda s: self.t(f"split.{s}"))),
-                {"split": "report.col.split", "files": "report.col.images", "background_files": "report.col.background",
-                 "boxes": "report.col.objects", "file_pct": "report.col.images_pct", "box_pct": "report.col.objects_pct"}),
+                r.distribution.split_summary.reset_index().assign(
+                    images=lambda d: [r.dataset.splits[s].n_images if s in r.dataset.splits else None for s in d["split"]],
+                    split=lambda d: d["split"].map(lambda s: self.t(f"split.{s}"))),
+                {"split": "report.col.split", "images": "report.col.image_files", "files": "report.col.label_files",
+                 "background_files": "report.col.background",
+                 "boxes": "report.col.objects", "file_pct": "report.col.label_files_pct", "box_pct": "report.col.objects_pct"}),
         }
 
     def assumptions(self) -> list[str]:
@@ -143,13 +149,14 @@ class _Builder:
             seen[rec.code] = seen.get(rec.code, 0) + 1
             if seen[rec.code] > MAX_SAME_CODE:
                 parent = [i for i in groups[rec.category] if i["code"] == rec.code][-1]
-                parent["similar"].append(self.t(rec.message_key, **rec.params))
+                parent["similar"].append(f"{self.t(rec.message_key, **rec.params)} {self.t(rec.tip_key, **rec.params)}")
                 continue
             groups.setdefault(rec.category, []).append({
                 "code": rec.code, "similar": [],
-                "severity": rec.severity.value, "icon": SEVERITY_ICON[rec.severity.value],
-                "severity_label": self.t(f"severity.{rec.severity.value}"),
-                "message": self.t(rec.message_key, **rec.params), "reason": self.t(rec.reason_key, **rec.params),
+                "severity": rec.severity.value, "icon": LEVEL_ICON[rec.severity.value],
+                "severity_label": self.t(f"rec.level.{rec.severity.value}"),
+                "message": self.t(rec.message_key, **rec.params), "tip": self.t(rec.tip_key, **rec.params),
+                "reason": self.t(rec.reason_key, **rec.params),
                 "files": list(rec.files[:MAX_FILES_PER_REC]), "more_files": max(0, rec.n_files - len(rec.files[:MAX_FILES_PER_REC])),
             })
         return [{"title": self.t(f"rec.category.{c}"), "items": items} for c, items in groups.items()]
@@ -264,7 +271,7 @@ class _Builder:
                                       class_id=cid) for c, rl, val, cid in
                                zip(findings["code"].astype(str), findings["related_line"], findings["value"], findings["class_id"])]
         findings["severity_label"] = findings["severity"].astype(str).map(lambda s: self.t(f"severity.{s}"))
-        issues = pd.DataFrame([{"severity": self.t(f"severity.{i.severity.value}"),
+        issues = pd.DataFrame([{"severity": self.t(f"rec.level.{i.severity.value}"),
                                 "split": self.t(f"split.{i.split}") if i.split else "", "file": i.file or "",
                                 "line": i.line or "", "message": self.issue_text(i)}
                                for i in sorted(self.r.issues, key=lambda i: -i.severity.rank)])

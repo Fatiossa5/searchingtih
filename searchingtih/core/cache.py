@@ -57,7 +57,7 @@ from searchingtih.core.validation import ValidationResult
 logger = logging.getLogger(__name__)
 
 #: Version of the on-disk format; bump on any change. Entries of another version are misses.
-CACHE_VERSION: int = 1
+CACHE_VERSION: int = 2
 #: Default number of datasets kept; the least recently used entries beyond this are evicted.
 MAX_CACHE_ENTRIES: int = 30
 #: Numeric arrays with at most this many elements are stored inline in the JSON tree.

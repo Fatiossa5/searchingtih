@@ -28,13 +28,15 @@
   .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
   .assume { border-left: 4px solid var(--accent); }
   .assume ul { margin: 6px 0 0; padding-left: 20px; }
-  .rec { border-left: 4px solid var(--info); }
-  .rec.error { border-left-color: var(--error); }
-  .rec.warning { border-left-color: var(--warning); }
+  .rec { border-left: 4px solid var(--axis); }
+  .rec.error { border-left-color: var(--warning); }
+  .rec.warning { border-left-color: var(--info); }
   .rec .head { display: flex; gap: 10px; align-items: baseline; }
   .badge { font-size: 11px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
-  .badge.error { color: var(--error); } .badge.warning { color: var(--warning); } .badge.info { color: var(--info); }
+  .badge.error { color: var(--warning); } .badge.warning { color: var(--info); } .badge.info { color: var(--ink-2); }
   .rec .msg { font-weight: 600; }
+  .rec .tip { margin-top: 6px; }
+  .rec .tip b { color: var(--info); font-weight: 650; }
   .rec .why { color: var(--ink-2); margin-top: 6px; }
   .rec .why b { color: var(--ink); font-weight: 600; }
   details { margin-top: 8px; } summary { cursor: pointer; color: var(--accent); font-size: 13px; }

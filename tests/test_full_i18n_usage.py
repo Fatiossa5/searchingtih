@@ -121,6 +121,6 @@ def test_new_gui_texts_are_translated_differently() -> None:
     tr, en = load_catalog("tr"), load_catalog("en")
     for key in ("gui.theme.dark", "gui.theme.light", "gui.theme.system", "gui.settings.theme",
                 "gui.settings.group.appearance", "gui.settings.group.analysis", "gui.settings.group.thresholds",
-                "gui.sidebar.history", "gui.sidebar.empty", "gui.sidebar.summary", "gui.overlay.running",
+                "gui.sidebar.history", "gui.sidebar.empty", "gui.sidebar.images", "gui.overlay.running",
                 "gui.overlay.done"):
         assert tr[key].strip() and en[key].strip() and tr[key] != en[key], key

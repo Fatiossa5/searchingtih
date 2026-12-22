@@ -38,8 +38,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 import yaml
-from scipy import sparse
-from scipy.sparse.csgraph import connected_components
 
 from searchingtih.core.discovery import IMAGE_EXTENSIONS, walk_files
 from searchingtih.core.errors import SearchingtihError
@@ -50,6 +48,8 @@ from searchingtih.core.models import SPLIT_DTYPE, SPLIT_ORDER, TRAIN, Dataset, e
 from searchingtih.core.options import _check_float, _check_int
 
 if TYPE_CHECKING:
+    from scipy import sparse
+
     from searchingtih.core.pipeline import AnalysisResult
 
 #: Allowed deviation of ``train_frac + val_frac + test_frac`` from 1.
@@ -163,6 +163,8 @@ def _class_matrix(dataset: Dataset, valid_mask: np.ndarray) -> sparse.csr_matrix
     class_ids, file_ids = class_ids[keep], file_ids[keep]
     n_classes = max(dataset.num_classes, int(class_ids.max()) + 1 if class_ids.size else 0)
     data = np.ones(class_ids.size, dtype=np.int64)
+    from scipy import sparse  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     matrix = sparse.coo_matrix((data, (file_ids, class_ids)), shape=(len(dataset.files), n_classes))
     return matrix.tocsr()   # duplicates are summed
 
@@ -183,6 +185,9 @@ def _link_groups(files: pd.DataFrame, duplicate_groups: pd.DataFrame) -> np.ndar
     rows = np.concatenate([dup_file, np.arange(n_files)])
     cols = np.concatenate([n_files + dup_code, n_files + n_dup + key_code])
     nodes = n_files + n_dup + int(key_code.max()) + 1
+    from scipy import sparse  # noqa: PLC0415 - loaded on first use, see core/preload.py
+    from scipy.sparse.csgraph import connected_components  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     graph = sparse.coo_matrix((np.ones(rows.size, dtype=np.int8), (rows, cols)), shape=(nodes, nodes))
     _, labels = connected_components(graph, directed=False)
     return pd.factorize(labels[:n_files])[0].astype(np.int64)
@@ -319,6 +324,8 @@ def suggest_split(result: AnalysisResult, options: SplitOptions | None = None) -
     Returns:
         The suggested assignment, distributions, sizes and quality metrics.
     """
+    from scipy import sparse  # noqa: PLC0415 - loaded on first use, see core/preload.py
+
     options = options or SplitOptions()
     dataset = result.dataset
     files = dataset.files
@@ -433,6 +440,20 @@ def _image_paths(dataset: Dataset, max_depth: int) -> list[Path | None]:
                 path = candidates[0] if len(candidates) == 1 else None
             found[file_id] = path if path is not None and _listable(path) else None
     return found
+
+
+def check_split_output(root: Path, out_dir: Path, *, overwrite: bool = False) -> None:
+    """Refuse an output folder :func:`write_split_lists` cannot use, before the dataset is analysed.
+
+    Raises:
+        SearchingtihError: ``split_output_inside_dataset`` or ``split_output_exists`` (with ``path``).
+    """
+    out = Path(os.path.realpath(out_dir.expanduser()))
+    if _is_inside(out, root):
+        raise SearchingtihError("split_output_inside_dataset", path=str(out))
+    data_yaml = out / DATA_YAML_NAME            # the one file that is always written
+    if not overwrite and os.path.lexists(data_yaml):
+        raise SearchingtihError("split_output_exists", path=str(data_yaml))
 
 
 def write_split_lists(result: AnalysisResult, suggestion: SplitSuggestion, out_dir: str | Path, *,

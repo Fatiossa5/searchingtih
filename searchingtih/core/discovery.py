@@ -234,11 +234,14 @@ def discover_splits(root: Path, check_image_names: bool, issues: list[Issue],
             if path.name.lower() not in NON_LABEL_FILES
         ]
         image_keys: frozenset[str] | None = None
+        n_images: int | None = None
         if check_image_names and images_dir is not None:
             image_files = walk_files(images_dir, root, IMAGE_EXTENSIONS, issues, max_depth)
             image_keys = frozenset(rel_posix(p.with_suffix(""), images_dir) for p in image_files)
+            # Labels directly in the split folder and no image beside them: the images are elsewhere, not zero.
+            n_images = None if images_dir == labels_dir and not image_files and label_files else len(image_files)
         dir_name = labels_dir.parent.name if labels_dir.name.lower() in LABEL_DIR_NAMES else labels_dir.name
-        layouts[split] = SplitLayout(split, dir_name, labels_dir, images_dir, label_files, image_keys)
+        layouts[split] = SplitLayout(split, dir_name, labels_dir, images_dir, label_files, image_keys, n_images)
         if not label_files:
             issues.append(Issue("empty_split", Severity.WARNING, split=split, params={"folder": dir_name}))
     return layouts

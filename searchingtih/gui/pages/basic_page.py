@@ -109,11 +109,13 @@ class BasicPage(QWidget):
 
     def _fill_splits(self, result) -> None:
         t, summary = self.t, result.distribution.split_summary
-        headers = [t("gui.basic.col.split"), t("gui.basic.col.images"), t("gui.basic.col.background"),
-                   t("gui.basic.col.labels")]
-        rows = [[_split_name(t, split), int(row["files"]), int(row["background_files"]),
-                 int(row["boxes"])] for split, row in summary.iterrows()]
-        rows.append([t("gui.basic.total"), int(summary["files"].sum()),
+        headers = [t("gui.basic.col.split"), t("gui.basic.col.images"), t("gui.basic.col.label_files"),
+                   t("gui.basic.col.background"), t("gui.basic.col.labels")]
+        images = {name: layout.n_images for name, layout in result.dataset.splits.items()}
+        rows = [[_split_name(t, split), "–" if images.get(split) is None else images[split], int(row["files"]),
+                 int(row["background_files"]), int(row["boxes"])] for split, row in summary.iterrows()]
+        total = result.dataset.num_images
+        rows.append([t("gui.basic.total"), "–" if total is None else total, int(summary["files"].sum()),
                      int(summary["background_files"].sum()), int(summary["boxes"].sum())])
         self.split_table.fill(headers, rows)
 

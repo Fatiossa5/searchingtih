@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from searchingtih.core.algorithms import Algorithm, ParamSpec, is_available
 from searchingtih.core.errors import SearchingtihError
+from searchingtih.gui.widgets.common import setting_row
 from searchingtih.gui.widgets.wheel_guard import guard_wheel
 
 Translate = Callable[..., str]
@@ -136,7 +137,7 @@ class ParamForm(QWidget):
             signal = editor.currentTextChanged if isinstance(editor, QComboBox) else editor.valueChanged
             signal.connect(self._emit)
             self._editors[spec.name] = editor
-            self._layout.addRow(self.t(f"param.{spec.name}"), editor)
+            self._layout.addRow(setting_row(self.t(f"param.{spec.name}"), editor))
 
     def _emit(self, *_: object) -> None:
         self.changed.emit(self._algorithm_id, {name: _value(w) for name, w in self._editors.items()})

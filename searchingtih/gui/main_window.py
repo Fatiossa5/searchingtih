@@ -30,6 +30,7 @@ from searchingtih.gui.pictures import app_icon, asset
 from searchingtih.gui.pages.compare_page import ComparePage
 from searchingtih.gui.pages.dashboard import DashboardPage
 from searchingtih.gui.persistence import save_state
+from searchingtih.gui.pages.feedback_page import FeedbackPage
 from searchingtih.gui.pages.other_pages import (DatasetsPage, ReportsPage, ValidationPage, choose_report_path,
                                                 show_error)
 from searchingtih.gui.pages.basic_page import BasicPage
@@ -43,6 +44,7 @@ from searchingtih.gui.widgets.theme_fade import LookTransition
 from searchingtih.gui.widgets.theme_switch import ThemeSwitch
 from searchingtih.gui.widgets.common import DockedArea, plain_tip
 from searchingtih.gui.widgets.files import copy_text, reveal
+from searchingtih.gui.widgets.icons import icon
 from searchingtih.gui.widgets.nav import NavBar
 from searchingtih.gui.widgets.overlay import AnalysisOverlay
 from searchingtih.gui.widgets.toast import Toast
@@ -50,6 +52,7 @@ from searchingtih.gui.widgets.view_state import capture, restore
 from searchingtih.gui.widgets.wheel_guard import guard_wheel
 from searchingtih.gui.worker import AnalysisRunner
 from searchingtih.i18n import Translator
+from searchingtih.gui.feedback import FeedbackSender, clean_pasted
 from searchingtih.gui.logs import LOG_FILE
 from searchingtih.report.compare_render import write_compare_report
 from searchingtih.report.render import check_output_path, write_report
@@ -59,6 +62,8 @@ NAV = (("datasets", "gui.nav.datasets"), ("basic", "gui.nav.basic"), ("validatio
        ("algorithms", "gui.nav.algorithms"),
        ("results", "gui.nav.results"), ("compare", "gui.nav.compare"), ("reports", "gui.nav.reports"))
 NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
+#: The feedback page follows the tabs; its button is in the top bar.
+FEEDBACK_INDEX = len(NAV)
 #: Width of the analysed-datasets sidebar and height of the logo above it (px).
 SIDEBAR_PX = 272
 LOGO_PX = 40
@@ -74,10 +79,12 @@ TOAST_PATH_PX = 320
 MARGIN_PX = 24
 #: Status messages that also slide in: the outcome of something the user just did.
 TOASTS = frozenset({"gui.status.copied_path", "gui.status.copied_files", "gui.status.copied_command",
+                    "gui.status.feedback_sent", "gui.status.feedback_failed",
                     "gui.status.report_written", "gui.status.export_written", "gui.status.split_written",
                     "gui.status.drop_folders_only", "gui.status.already_running", "gui.status.cannot_remove_running"})
 #: Keyboard shortcuts (action → key sequence; shown in tooltips).
-SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "cancel": "Esc"}
+SHORTCUTS = {"load": "Ctrl+O", "start": "F5", "report": "Ctrl+E", "settings": "Ctrl+,", "feedback": "Ctrl+8",
+             "cancel": "Esc"}
 
 
 def default_cache_dir() -> Path:
@@ -164,6 +171,8 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.styleHints().colorSchemeChanged.connect(self._on_system_scheme)
         set_reduced_motion(self.state.reduce_motion)
+        self.feedback_sender = FeedbackSender(self)
+        self.feedback_sender.finished.connect(self._on_feedback_sent)
         self.runner = AnalysisRunner(prewarm=prewarm)
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_finished)
@@ -174,6 +183,8 @@ class MainWindow(QMainWindow):
         self.state.language_changed.connect(self._build)
         self.state.theme_changed.connect(self._apply_theme)
         self.state.prefs_changed.connect(lambda: set_reduced_motion(self.state.reduce_motion))
+        if settings is not None:
+            clean_pasted()
         self.setWindowIcon(app_icon())
         self.setAcceptDrops(True)                  # drop dataset folders anywhere on the window
         self.resize(1500, 950)
@@ -263,7 +274,7 @@ class MainWindow(QMainWindow):
         focus = self.focusWidget()                 # of this window, also while a dialog is open
         return {"pages": [capture(self.pages.widget(i)) for i in range(self.pages.count())],
                 "compare": self.compare_page.view(), "check": self.validation_page.predictions.outcome(),
-                "split": self.basic_page.split_panel.suggestion,
+                "split": self.basic_page.split_panel.suggestion, "feedback": self.feedback_page.view(),
                 "focus": None if focus is None or self._settings_dialog is not None or not self.isAncestorOf(focus)
                 else "switch" if self.theme_switch.isAncestorOf(focus) else "page"}
 
@@ -271,6 +282,7 @@ class MainWindow(QMainWindow):
         self.compare_page.restore(view["compare"])
         self.validation_page.predictions.restore(view["check"])
         self.basic_page.split_panel.restore(view["split"])
+        self.feedback_page.restore(view["feedback"])
         for index, state in enumerate(view["pages"]):
             restore(self.pages.widget(index), state)
         target = {"switch": self.theme_switch.group.checkedButton(), "page": self.pages.currentWidget()}.get(view["focus"])
@@ -304,7 +316,8 @@ class MainWindow(QMainWindow):
     def _shortcuts(self) -> None:
         """Window-wide keyboard shortcuts (created once; they survive rebuilds)."""
         actions = {"load": self.load_dataset, "start": self.start_analysis, "report": self._top_report,
-                   "settings": self.open_settings, "cancel": self._cancel_shortcut}
+                   "settings": self.open_settings, "cancel": self._cancel_shortcut,
+                   "feedback": lambda: self.overlay.mode == "hidden" and self._go(FEEDBACK_INDEX)}
         self.shortcuts = {}
         for name, slot in actions.items():
             shortcut = QShortcut(QKeySequence(SHORTCUTS[name]), self)
@@ -332,7 +345,7 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.dashboard = DashboardPage(self.state, self.t)
         self.dashboard.start_requested.connect(self.start_analysis)
-        self.dashboard.config_loaded.connect(self._build)
+        self.dashboard.config_loaded.connect(self._on_config_loaded)
         self.dashboard.error.connect(lambda exc: show_error(self, self.t, exc))
         self.datasets_page = DatasetsPage(self.state, self.t)
         self.datasets_page.add_requested.connect(self.load_dataset)
@@ -348,6 +361,7 @@ class MainWindow(QMainWindow):
         self.results_page = ResultsPage(self.state, self.t)
         self.basic_page = BasicPage(self.state, self.t)
         self.validation_page = ValidationPage(self.state, self.t)
+        self.feedback_page = FeedbackPage(self.t, self.palette_, self.feedback_sender)
         for page in (self.results_page, self.basic_page, self.validation_page):
             page.load_requested.connect(self.load_dataset)
             page.start_requested.connect(self.start_analysis)
@@ -355,7 +369,7 @@ class MainWindow(QMainWindow):
             page.copied.connect(self._status)
         self.basic_page.split_panel.written.connect(lambda path: self._status("gui.status.split_written", path=path))
         for page in (self.datasets_page, self.basic_page, self.validation_page, self.dashboard,
-                     self.results_page, self.compare_page, self.reports_page):
+                     self.results_page, self.compare_page, self.reports_page, self.feedback_page):
             self.pages.addWidget(_scrolled(page))
         column.addWidget(self.pages, 1)
         body.addLayout(column, 1)
@@ -386,6 +400,12 @@ class MainWindow(QMainWindow):
                 self.overlay.show_running(self.t("gui.overlay.running", name=entry.name if entry else ""),
                                           self._progress[0])
                 self.overlay.set_progress(self._progress[0], self._stage_text(*self._progress[1:]), self._progress[1])
+
+    def _on_config_loaded(self) -> None:
+        """Show the loaded analysis settings; a feedback message being written is not part of them."""
+        view = self.feedback_page.view()
+        self._build()
+        self.feedback_page.restore(view)
 
     def _translate_qt(self, language: str) -> None:
         """Texts Qt itself shows (context menus, file and message dialogs) in the interface language."""
@@ -440,18 +460,37 @@ class MainWindow(QMainWindow):
                                         self.state.theme)
         self.theme_switch.chosen.connect(self._choose_theme)
         layout.addWidget(self.theme_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._work_buttons: list[QPushButton] = []       # not needed on the feedback page
         for key, slot, shortcut in (("gui.top.load", self.load_dataset, "load"),
-                                    ("gui.top.report", self._top_report, "report"),
-                                    ("gui.top.settings", self._open_settings_later, "settings")):
+                                    ("gui.top.report", self._top_report, "report")):
             button = QPushButton(self.t(key))
             button.setToolTip(SHORTCUTS[shortcut])
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(slot)
+            self._work_buttons.append(button)
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.settings_button = self._icon_button("gear", "gui.top.settings", "settings")
+        self.settings_button.clicked.connect(self._open_settings_later)
+        self.feedback_button = self._icon_button("chat", "gui.top.feedback", "feedback")
+        self.feedback_button.setCheckable(True)
+        self.feedback_button.clicked.connect(lambda: self._go(FEEDBACK_INDEX))
+        for button in (self.settings_button, self.feedback_button):
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(actions, 0, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         # One row must not keep the window from becoming narrower: then there are two.
-        bar.setMinimumWidth(max(self.nav.sizeHint().width(), actions.sizeHint().width()) + 2 * MARGIN_PX)
+        bar.setMinimumWidth(max(self.nav.sizeHint().width(), actions.sizeHint().width()) + 2 * MARGIN_PX
+                            + 2 * grid.horizontalSpacing())
         return bar
+
+    def _icon_button(self, name: str, key: str, shortcut: str) -> QPushButton:
+        button = QPushButton(icon(name, self.palette_.accent_text, self.palette_.accent_ink), "")
+        button.setObjectName("topIcon")
+        button.setFixedSize(38, 36)
+        button.setIconSize(QSize(20, 20))
+        button.setToolTip(f"{self.t(key)} ({SHORTCUTS[shortcut]})")
+        button.setAccessibleName(self.t(key))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        return button
 
     def _sidebar(self) -> QWidget:
         side = QWidget()
@@ -596,7 +635,15 @@ class MainWindow(QMainWindow):
             page = self.pages.currentWidget().widget()
             enter(page, page.parts() if hasattr(page, "parts") else
                   [part for part in page.findChildren(QFrame, options=Qt.FindChildOption.FindDirectChildrenOnly)])
-        self.nav.set_current(index, animate=changed)
+        on_feedback = index == FEEDBACK_INDEX
+        if on_feedback:
+            self.nav.clear()
+        else:
+            self.nav.set_current(index, animate=changed)
+        self.feedback_button.setChecked(on_feedback)
+        for button in self._work_buttons:
+            button.setVisible(not on_feedback)
+        self._fit_top_bar(self.width())
 
     def _refresh_dataset_list(self) -> None:
         self._running_label = None
@@ -651,6 +698,7 @@ class MainWindow(QMainWindow):
         self.top_progress.setVisible(running and self._backgrounded)
         self.top_progress.setValue(int(round(self._progress[0] * 100)) if running else 0)
         self.ready.setText(self.t("gui.status.working") if running else self.t("gui.status.idle"))
+        self._fit_top_bar(self.width())            # the progress bar takes room
 
     # ------------------------------------------------------------------ opening results
     def _open_on_start(self) -> None:
@@ -999,7 +1047,19 @@ class MainWindow(QMainWindow):
                                      Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.toast.top = self.top_bar.sizeHint().height() + 4
 
+    def _on_feedback_sent(self, ok: bool) -> None:
+        """The feedback page shows the result itself; on another page it would go unnoticed."""
+        if self.pages.currentIndex() != FEEDBACK_INDEX:
+            self._status("gui.status.feedback_sent" if ok else "gui.status.feedback_failed")
+
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self.feedback_sender.busy:
+            self.hide()                       # the message still leaves; the user need not watch
+            if not self.feedback_sender.wait():
+                self._go(FEEDBACK_INDEX)      # not sent: the text is still there
+                self.show()
+                event.ignore()
+                return
         if self._transition is not None:
             self._transition.finish()
         self.runner.shutdown()   # cancel and wait (a running QThread must not be destroyed); ends the analysis process

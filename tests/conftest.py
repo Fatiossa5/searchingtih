@@ -34,6 +34,14 @@ def real_font():
         QFontDatabase.removeApplicationFont(number)
 
 
+@pytest.fixture(autouse=True)
+def _no_feedback_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the developer's mailbox."""
+    if "PySide6.QtGui" in sys.modules:
+        from searchingtih.gui import feedback
+        monkeypatch.setattr(feedback, "FEEDBACK_URL", "")
+
+
 def _qt_widgets():
     """The QtWidgets module if this process runs a Qt application, else ``None`` (never imports Qt itself)."""
     widgets = sys.modules.get("PySide6.QtWidgets")

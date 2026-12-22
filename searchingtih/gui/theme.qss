@@ -41,6 +41,31 @@ QPushButton#segment[position="last"] { border-top-right-radius: 7px; border-bott
 QPushButton#segment:hover { background: @hover_bg@; }
 QPushButton#segment:checked { background: @accent_soft@; border-color: @accent@; color: @accent_text@; font-weight: 600; }
 
+QPushButton#topIcon { padding: 0; }
+QPushButton#topIcon:checked { background: @accent@; border-color: @accent@; }
+QPushButton#chip { background: @field@; border: 1px solid @border@; border-radius: 12px; padding: 9px 14px; color: @muted@; }
+QPushButton#chip:hover, QPushButton#chip:focus { border-color: @accent@; color: @text@; }
+QPushButton#chip:checked { background: @accent@; border-color: @accent@; color: @accent_ink@; }
+QPushButton#chip:checked:focus { border: 1px dashed @accent_ink@; }
+QLabel#fieldLabel { color: @muted@; font-size: 12px; font-weight: 700; }
+QLabel#ratingText { color: @muted@; font-weight: 700; }
+QLabel#formError { color: @error@; font-weight: 700; }
+QLabel#stepText { color: @text@; font-weight: 600; }
+QLabel#tipIcon { background: @accent_soft@; border-radius: 11px; }
+QFrame#messageBox { background: @field@; border: 1px solid @border@; border-radius: 12px; }
+QFrame#messageBox[focused="true"] { border: 1px solid @accent@; }
+QPlainTextEdit#messageText { background: transparent; border: none; padding: 8px 10px; selection-background-color: @accent@;
+    selection-color: @accent_ink@; }
+QFrame#messageBar { background: transparent; border: none; border-top: 1px dashed @border@; }
+QPushButton#attach { background: @panel@; border-radius: 9px; padding: 6px 11px; color: @accent_text@; }
+QPushButton#attach:hover, QPushButton#attach:focus { background: @accent_soft@; border-color: @accent@; }
+QFrame#fileChip { background: @panel@; border: 1px solid @line@; border-radius: 10px; }
+QLabel#fileThumb { background: @accent_soft@; border-radius: 8px; }
+QLabel#fileName { font-size: 12px; font-weight: 700; background: transparent; }
+QLabel#fileSize { color: @muted@; font-size: 11px; background: transparent; }
+QPushButton#fileRemove { background: transparent; border: none; border-radius: 7px; padding: 0; font-size: 16px; color: @muted@; }
+QPushButton#fileRemove:hover, QPushButton#fileRemove:focus { background: @accent_soft@; color: @text@; }
+
 QLabel#algoName { font-size: 14px; font-weight: 700; color: @text@; background: transparent; }
 QLabel#algoDesc { color: @muted@; font-size: 12px; background: transparent; }
 QLabel#algoFooter { color: @accent_text@; font-size: 11px; font-weight: 600; background: transparent; }

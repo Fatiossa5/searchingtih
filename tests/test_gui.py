@@ -70,7 +70,7 @@ def test_window_builds(app, language: str) -> None:
     window.state.set_language(language)
     window.show()
     app.processEvents()
-    assert window.pages.count() == len(main_window_module.NAV) == 7
+    assert window.pages.count() == len(main_window_module.NAV) + 1 == 8     # and the feedback page
     assert "Searchingtih" in window.windowTitle()
     window.close()
 

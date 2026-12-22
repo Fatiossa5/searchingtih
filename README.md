@@ -30,7 +30,8 @@ sızıntı, küçük nesneler, konum yanlılığı vb.) bulmak için tasarlanmı
   `classes.txt` ve `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` de kabul edilir).
 - **Görsel dosyaları asla açılmaz.** Görsellerden yalnızca *dosya adları* klasör listesinden alınır
   (etiketi olmayan görseli / görseli olmayan etiketi bulmak için); bu da kapatılabilir
-  (`--no-image-check` veya Algoritmalar sayfası).
+  (`--no-image-check` veya Algoritmalar sayfası). Tek istisna veri setiyle ilgili değildir: **Görüş ve Öneriler**
+  sayfasında kendi eklediğiniz görselin küçük önizlemesi gösterilir.
 - YAML yalnızca `yaml.safe_load` ile okunur; klasör taraması veri seti kökünün dışına çıkmaz
   (sembolik bağlantı / junction izlenmez).
 - **Veri seti klasörüne hiçbir şey yazılmaz:** rapor, JSON/CSV dışa aktarımı, bölme listeleri ve sonuç
@@ -229,12 +230,20 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   sayılarını, kutu boyutlarını, boyut gruplarını, kenar/konum istatistiklerini, nesne merkezi ısı haritasını
   ve doğrulama bulgularını tek pencerede gösterir.
 - **Ayarlar:** analiz ayarlarının tamamı (kontroller, eşikler, algoritmalar, JSON ayar dosyası yükleme/kaydetme)
-  **Algoritmalar** sayfasında tek yerdedir. Sağdan açılan Ayarlar paneli (`Ctrl+,`) yalnızca arayüz tercihlerini içerir:
+  **Algoritmalar** sayfasında tek yerdedir. Sağdan açılan Ayarlar paneli (dişli simgesi, `Ctrl+,`) yalnızca arayüz tercihlerini içerir:
   tema (açık / koyu / sistem; üst çubuktaki güneş–ay–ekran düğmesiyle de değişir), dil, analiz sırasında
   ortadaki animasyonu göster (kapalıysa analiz doğrudan arka planda çalışır) ve animasyonları azalt. Değişiklikler seçildiği anda uygulanır; onay düğmesi yoktur.
   Windows'ta pencere başlık çubuğu da seçilen temanın rengini alır. Arayüzün renkleri, ölçüleri ve
   animasyonları `docs/ARAYUZ.md`
   dosyasındadır.
+- **Görüş ve Öneriler:** sağ üstteki konuşma balonu simgesi (`Ctrl+8`) geri bildirim sayfasını açar: konu, bölüm,
+  yıldız, mesaj ve en fazla 5 dosya (her biri 10 MB; seçerek, sürükleyerek ya da yapıştırarak). **Gönder**, mesajı ve
+  dosyaları internet üzerinden doğrudan geliştiriciye iletir; başka bir program açılmaz. Yalnızca sayfada
+  girdikleriniz, eklediğiniz dosyalar (toplam en çok 17 MB) ve uygulamanın sürümü gönderilir; **Gönder**'e basmadan
+  hiçbir şey gönderilmez. İletim, bir Google Apps Script betiğiyle yapılır (`packaging/feedback_service/Code.gs`).
+  Ad ve e-posta isteğe bağlıdır; e-posta yalnızca size yanıt vermek içindir. Yapıştırılan ekran
+  görüntüleri `~/.searchingtih/feedback` klasöründe tutulur; bir günden eski olanlar uygulama açılırken silinir.
+  Tasarım: `docs/GORUS_ONERILER.md`.
 
 Klavye kısayolları:
 
@@ -245,6 +254,7 @@ Klavye kısayolları:
 | `Ctrl+E` | HTML rapor oluştur (Karşılaştır sekmesinde karşılaştırma raporu) |
 | `Ctrl+,` | Ayarlar |
 | `Ctrl+1` … `Ctrl+7` | Sekmeler (soldan sağa) |
+| `Ctrl+8` | Görüş ve Öneriler |
 | `Esc` | Çalışan analizi iptal et |
 
 #### Sonuç önbelleği

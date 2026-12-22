@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 
 def _dots(painter: QPainter, points: tuple[tuple[float, float], ...], radius: float = 1.6) -> None:
@@ -90,9 +91,95 @@ def _chart(p: QPainter) -> None:
     _lines(p, (4, 20), (20, 20), (7, 20), (7, 12), (12, 20), (12, 5), (17, 20), (17, 9))
 
 
+def _shape(p: QPainter, *points: tuple[float, float]) -> None:
+    """Closed outline."""
+    path = QPainterPath(QPointF(*points[0]))
+    for point in points[1:]:
+        path.lineTo(*point)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _idea(p: QPainter) -> None:
+    _curve(p, (9, 15.5), (9, 13), (6, 12.5), (6, 9), (6, 5.5), (8.7, 3), (12, 3),
+           (15.3, 3), (18, 5.5), (18, 9), (18, 12.5), (15, 13), (15, 15.5))
+    _lines(p, (9, 15.5), (15, 15.5), (9, 18.3), (15, 18.3), (10.3, 21), (13.7, 21))
+
+
+def _bug(p: QPainter) -> None:
+    _shape(p, (12, 3.5), (21.5, 20.5), (2.5, 20.5))
+    _lines(p, (12, 9.5), (12, 14))
+    _dots(p, ((12, 17.2),), 1.1)
+
+
+def _like(p: QPainter) -> None:
+    _shape(p, (3.5, 11), (7, 11), (7, 20), (3.5, 20))
+    _curve(p, (7, 11), (8.5, 8.5), (10, 6), (11, 3), (13, 3), (13.5, 5), (13, 9), (15, 9), (17, 9), (18.5, 9),
+           (20.5, 9), (20.7, 10), (20.4, 11.5), (20, 14), (19.7, 16), (19.2, 18), (18.8, 19.4), (18, 20), (17, 20),
+           (14, 20), (10, 20), (7, 20))
+
+
+def _question(p: QPainter) -> None:
+    p.drawEllipse(QPointF(12, 12), 9, 9)
+    _curve(p, (9.4, 9.6), (9.4, 6.2), (14.8, 6.4), (14.6, 9.8), (14.5, 11.8), (12, 11.8), (12, 13.8))
+    _dots(p, ((12, 17),), 1.1)
+
+
+def _clip(p: QPainter) -> None:
+    _curve(p, (20.5, 11.5), (17.5, 14.5), (14.5, 17.5), (12, 20), (7.5, 24), (0.5, 17.5), (4.7, 12.6),
+           (7.5, 9.6), (10.5, 6.6), (13.2, 3.9), (16.5, 1), (21.2, 5.6), (18.3, 9),
+           (15.5, 12), (12.5, 15), (10, 17.4), (8.2, 18.8), (5.9, 16.6), (7.4, 14.8), (10, 12.2), (12.5, 9.7), (15, 7.2))
+
+
+def _file(p: QPainter) -> None:
+    _shape(p, (5, 3), (14, 3), (19, 8), (19, 21), (5, 21))
+    _lines(p, (14, 3), (14, 8), (14, 8), (19, 8))
+
+
+def _send(p: QPainter) -> None:
+    _shape(p, (22, 2), (15, 22), (11, 13), (2, 9))
+    _lines(p, (22, 2), (11, 13))
+
+
+def _chat(p: QPainter) -> None:
+    _shape(p, (3.5, 4.5), (20.5, 4.5), (20.5, 16.5), (11.5, 16.5), (7, 20.5), (7, 16.5), (3.5, 16.5))
+    _lines(p, (8, 9), (16, 9), (8, 12.3), (13, 12.3))
+
+
+def _gear(p: QPainter) -> None:
+    p.drawEllipse(QPointF(12, 12), 3.1, 3.1)
+    outline = []
+    for tooth in range(8):
+        for offset, radius in ((-15.0, 7.0), (-9.5, 9.6), (9.5, 9.6), (15.0, 7.0)):
+            angle = math.radians(45 * tooth + offset)
+            outline.append((12 + radius * math.cos(angle), 12 + radius * math.sin(angle)))
+    _shape(p, *outline)
+
+
+def _mail(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+    _lines(p, (3.6, 6), (12, 13), (12, 13), (20.4, 6))
+
+
+def _lock(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(5, 11, 14, 9), 2, 2)
+    _curve(p, (8, 11), (8, 10), (8, 9), (8, 8), (8, 2.7), (16, 2.7), (16, 8), (16, 9), (16, 10), (16, 11))
+
+
+def _person(p: QPainter) -> None:
+    p.drawEllipse(QPointF(12, 8), 4, 4)
+    _curve(p, (4, 21), (4.6, 10.5), (19.4, 10.5), (20, 21))
+
+
+def _check(p: QPainter) -> None:
+    _lines(p, (5, 12), (10, 17), (10, 17), (19, 7))
+
+
 ICONS: dict[str, Callable[[QPainter], None]] = {
     "kmeans": _kmeans, "density": _density, "isolation_forest": _isolation_forest, "lof": _lof, "pca": _pca,
-    "tsne": _tsne, "umap": _umap, "gmm": _gmm, "folder": _folder, "play": _play, "chart": _chart}
+    "tsne": _tsne, "umap": _umap, "gmm": _gmm, "folder": _folder, "play": _play, "chart": _chart,
+    "idea": _idea, "bug": _bug, "like": _like, "question": _question, "clip": _clip, "file": _file, "send": _send,
+    "chat": _chat, "gear": _gear, "mail": _mail, "lock": _lock, "person": _person, "check": _check}
 
 
 def draw_icon(painter: QPainter, name: str, box: QRectF, color: str, width: float = 1.8) -> None:
@@ -105,3 +192,18 @@ def draw_icon(painter: QPainter, name: str, box: QRectF, color: str, width: floa
     painter.setBrush(Qt.BrushStyle.NoBrush)
     ICONS.get(name, _chart)(painter)
     painter.restore()
+
+
+def icon(name: str, color: str, checked: str | None = None, size: int = 20, gap: int = 0) -> QIcon:
+    """Icon ``name`` for a button, in ``color`` (and in ``checked`` while the button is checked); ``gap``: extra
+    room before the button's text."""
+    result = QIcon()
+    for state, tint in ((QIcon.State.Off, color), (QIcon.State.On, checked or color)):
+        pixmap = QPixmap((size + gap) * 3, size * 3)           # sharp on scaled screens
+        pixmap.setDevicePixelRatio(3)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        draw_icon(painter, name, QRectF(0, 0, size, size), tint)
+        painter.end()
+        result.addPixmap(pixmap, QIcon.Mode.Normal, state)
+    return result

@@ -30,6 +30,8 @@ small objects, position bias, etc.).
   `classes.txt` and `data.yaml` (`data.yml`, `dataset.yaml`, `dataset.yml` are also accepted).
 - **Image files are never opened.** Only image *file names* are taken from directory listings (to find images
   without labels / labels without images); this can be switched off (`--no-image-check` or the Algorithms page).
+  The one exception has nothing to do with datasets: a picture you attach yourself on the **Feedback** page gets a
+  small preview.
 - YAML is read exclusively with `yaml.safe_load`; folder walks never leave the dataset root
   (symbolic links / junctions are not followed).
 - **Nothing is ever written into the dataset folder:** reports, JSON/CSV exports, split lists and the result
@@ -226,11 +228,19 @@ Running without arguments opens the app (if PySide6 is not installed the help te
   box sizes, size groups, edge/position statistics, an object-centre heatmap and its validation findings in one
   window.
 - **Settings:** every analysis setting (checks, thresholds, algorithms, loading/saving a JSON settings file) is in
-  one place, the **Algorithms** page. The Settings panel (`Ctrl+,`) slides in from the right and only holds interface preferences: theme
+  one place, the **Algorithms** page. The Settings panel (gear icon, `Ctrl+,`) slides in from the right and only holds interface preferences: theme
   (light / dark / system; also the sun–moon–screen switch in the top bar), language, show the animation in the middle
   during an analysis (when off, the analysis runs in the background right away) and reduce animations. Changes apply as soon as they are made; there is no
   OK button. On Windows the window title bar takes the colors of the chosen theme too. The colors,
   sizes and animations of the interface are in `docs/ARAYUZ.md`.
+- **Feedback:** the speech bubble at the top right (`Ctrl+8`) opens the feedback page: topic, part, stars, message and
+  up to 5 files (10 MB each; chosen, dropped or pasted). **Send** delivers the message and the files straight to the
+  developer over the internet; no other program opens. Only what you enter on the page, the files you attach (17 MB in
+  total) and the version of the application are sent, and nothing before you press **Send**. A Google Apps Script
+  passes the message on (`packaging/feedback_service/Code.gs`). Name
+  and e-mail are optional; the e-mail is only used to reply to you. Pasted screenshots are kept in `~/.searchingtih/feedback`; those
+  older than a day are deleted when the application starts.
+  Design: `docs/GORUS_ONERILER.md`.
 
 Keyboard shortcuts:
 
@@ -241,6 +251,7 @@ Keyboard shortcuts:
 | `Ctrl+E` | Create the HTML report (the comparison report on the Compare tab) |
 | `Ctrl+,` | Settings |
 | `Ctrl+1` … `Ctrl+7` | Tabs (left to right) |
+| `Ctrl+8` | Feedback |
 | `Esc` | Cancel the running analysis |
 
 #### Result cache

@@ -58,6 +58,15 @@ class NavBar(QFrame):
         button.setChecked(True)
         self._move_indicator(animate and self.indicator.isVisible())
 
+    def clear(self) -> None:
+        """No tab is selected: the shown page has none."""
+        self._slide.stop()
+        self.indicator.hide()
+        self.group.setExclusive(False)
+        for tab in self.group.buttons():
+            tab.setChecked(False)
+        self.group.setExclusive(True)
+
     def _target(self) -> QRect | None:
         button = self.group.checkedButton()
         if button is None:

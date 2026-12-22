@@ -1,4 +1,4 @@
-"""Main window: top bar (logo + page tabs), sidebar of analysed datasets (history), pages, the
+"""Main window: top bar (page tabs), sidebar (logo + analysed datasets), pages, the
 "analysis finished" banner, status bar and the analysis overlay.
 
 Analyses run in a worker thread; the overlay can be sent to the background, so the window stays
@@ -64,10 +64,11 @@ NAV = (("datasets", "gui.nav.datasets"), ("basic", "gui.nav.basic"), ("validatio
 NAV_INDEX = {key: index for index, (key, _) in enumerate(NAV)}
 #: The feedback page follows the tabs; its button is in the top bar.
 FEEDBACK_INDEX = len(NAV)
-#: Width of the analysed-datasets sidebar and height of the logo above it (px).
+#: Width of the analysed-datasets sidebar and its margins (px); the logo above the list fills the room between them.
 SIDEBAR_PX = 272
-LOGO_PX = 40
-LOGO_RADIUS_PX = 7
+SIDE_LEFT_PX, SIDE_RIGHT_PX = 18, 14
+LOGO_PX = SIDEBAR_PX - SIDE_LEFT_PX - SIDE_RIGHT_PX
+LOGO_RADIUS_PX = 12
 #: Room in a sidebar row taken by the status dot and margins (name is elided to the rest) and by the list margins.
 HISTORY_TEXT_INSET_PX = 92
 HISTORY_ROW_INSET_PX = 0
@@ -422,10 +423,10 @@ class MainWindow(QMainWindow):
             logo.setObjectName("appTitle")
         else:
             ratio = self.devicePixelRatioF()
-            picture = picture.scaledToHeight(int(LOGO_PX * ratio), Qt.TransformationMode.SmoothTransformation)
+            picture = picture.scaledToWidth(round(LOGO_PX * ratio), Qt.TransformationMode.SmoothTransformation)
             logo.setPixmap(_rounded(picture, LOGO_RADIUS_PX * ratio, ratio))   # the logo's dark plate as a badge
         logo.setAccessibleName("Searchingtih")
-        logo.setContentsMargins(18, 0, 0, 10)
+        logo.setContentsMargins(SIDE_LEFT_PX, 0, 0, 10)
         return logo
 
     def _top_bar(self) -> QWidget:
@@ -502,7 +503,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
         layout.addWidget(self._logo())
         header = QHBoxLayout()
-        header.setContentsMargins(18, 0, 14, 0)
+        header.setContentsMargins(SIDE_LEFT_PX, 0, SIDE_RIGHT_PX, 0)
         heading = QLabel(self.t("gui.sidebar.history"))
         heading.setObjectName("sidebarTitle")
         header.addWidget(heading, 1)

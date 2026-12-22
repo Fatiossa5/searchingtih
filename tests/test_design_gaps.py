@@ -22,7 +22,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QAbstractAnimation, QPoint, QRectF, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 
 from searchingtih.core.advisor.readiness import Readiness  # noqa: E402
 from searchingtih.core.algorithms import list_algorithms  # noqa: E402
@@ -30,6 +30,7 @@ from searchingtih.core.config import AlgorithmSelection, AnalysisConfig  # noqa:
 from searchingtih.core.pipeline import AnalysisResult, run_analysis  # noqa: E402
 from searchingtih.core.progress import STAGES  # noqa: E402
 from searchingtih.gui.main_window import NAV_INDEX, MainWindow  # noqa: E402
+from searchingtih.gui.pictures import asset  # noqa: E402
 from searchingtih.gui.settings_dialog import DRAWER_PX, SettingsDialog  # noqa: E402
 from searchingtih.gui.state import AppState  # noqa: E402
 from searchingtih.gui.theme import LIGHT_UI  # noqa: E402
@@ -638,3 +639,20 @@ def test_report_sections_enter_in_reading_order(analysed, monkeypatch) -> None:
     assert "animation-delay:calc(var(--d,0)*80ms)" in html and steps[-1] * 80 <= 500
     assert re.search(r"prefers-reduced-motion:\s*reduce\)\s*\{\s*\*\s*\{animation:none!important", html)
     assert re.search(r"@media print\{section\{animation:none\}", html)          # a printed page is never half faded
+
+
+def test_logo_fills_the_sidebar_between_its_margins() -> None:
+    """The logo spans the line below it (heading to "+" button), undistorted."""
+    window = MainWindow()
+    window.show()
+    QApplication.processEvents()
+    logo = next(label for label in window.findChildren(QLabel) if label.accessibleName() == "Searchingtih")
+    heading = window.findChild(QLabel, "sidebarTitle")
+    add = next(button for button in window.findChildren(QPushButton) if button.text() == "+")
+    picture, source = logo.pixmap(), asset("logo.png")
+    left = logo.mapTo(window, logo.contentsRect().topLeft()).x()
+    assert left == heading.mapTo(window, QPoint(0, 0)).x()
+    width = add.mapTo(window, QPoint(add.width(), 0)).x() - left
+    assert picture.width() == round(width * logo.devicePixelRatioF())      # sharp under QT_SCALE_FACTOR too
+    assert picture.height() == pytest.approx(picture.width() * source.height() / source.width(), abs=1)
+    window.close()

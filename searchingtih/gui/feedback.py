@@ -24,7 +24,7 @@ from searchingtih import __version__
 from searchingtih.gui.logs import LOG_FILE
 
 #: Web address of the deployed script (public by nature: it can only be written to).
-FEEDBACK_URL = ""
+FEEDBACK_URL = "https://script.google.com/macros/s/AKfycbw50BchMtZ0nFquyRX7jT2SBox-Ux86xgp5wSqXuOWV9GEtg_PZA43Undi_7Tbr8MLIWw/exec"
 CATEGORIES = ("idea", "bug", "like", "question")
 SECTIONS = ("general", "datasets", "basic", "validation", "algorithms", "results", "compare", "reports", "settings")
 MIN_CHARS, MAX_CHARS = 10, 9500
@@ -34,7 +34,7 @@ MAX_TOTAL_BYTES = 17 * 1024 * 1024
 #: Without any progress for this long the attempt counts as failed (ms).
 TIMEOUT_MS = 120_000
 #: Closing the window waits at most this long for a message on its way (ms).
-CLOSE_WAIT_MS = 60_000
+CLOSE_WAIT_MS = 120_000
 #: Pasted screenshots are kept this long (s).
 KEEP_PASTED_S = 24 * 3600
 

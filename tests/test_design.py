@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,7 +14,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QPoint, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QAbstractAnimation, QPoint, Qt, QTimer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -54,6 +55,33 @@ def _spin(seconds: float) -> None:
     while time.monotonic() < end:
         _APP.processEvents()
         time.sleep(0.002)
+
+
+def _wait(condition: Callable[[], bool], what: str) -> None:
+    """Run the event loop until ``condition`` holds: animations take longer than their duration on a slow machine."""
+    end = time.monotonic() + 60
+    while not condition():
+        assert time.monotonic() < end, f"timed out: {what}"
+        _APP.processEvents()
+        time.sleep(0.002)
+
+
+def _ended(animation: QAbstractAnimation) -> bool:
+    return animation.state() == QAbstractAnimation.State.Stopped
+
+
+def _when_open(window: MainWindow, action: Callable[[], None]) -> None:
+    """Run ``action`` inside the event loop of the settings as soon as the drawer has slid in completely."""
+    def look() -> None:
+        dialog = window._settings_dialog
+        if dialog is None:                                      # closed too early: ``action`` never runs
+            return
+        if dialog._shade == 1.0:
+            action()
+        else:
+            QTimer.singleShot(5, look)
+
+    QTimer.singleShot(0, look)
 
 
 # ------------------------------------------------------------------------------------------ colors
@@ -98,13 +126,15 @@ def test_stylesheet_has_no_fixed_color() -> None:
 # ------------------------------------------------------------------------------------------ skeleton
 def test_left_panel_and_sliding_pill(window: MainWindow) -> None:
     assert SIDEBAR_PX == 272
+    slide = window.nav._slide
     window._go(NAV_INDEX["datasets"])
-    _spin(0.7)
+    _wait(lambda: _ended(slide), "end of the slide")
     assert window.nav.indicator.geometry() == window.nav.button(NAV_INDEX["datasets"]).geometry()
     window._go(NAV_INDEX["results"])
-    _spin(0.12)
+    assert not _ended(slide)
+    slide.setCurrentTime(120)                                   # a frame at this moment, however fast the machine is
     between = window.nav.indicator.x()
-    _spin(0.7)
+    _wait(lambda: _ended(slide), "end of the slide")
     assert window.nav.button(0).x() < between < window.nav.indicator.x()
     assert window.nav.indicator.geometry() == window.nav.button(NAV_INDEX["results"]).geometry()
 
@@ -141,8 +171,7 @@ def test_figures_grow_when_shown_and_keep_their_values() -> None:
     gauge = Gauge(DARK_UI)
     gauge.set_score(67)
     gauge.show()
-    _spin(0.05)
-    assert 0 <= gauge.grown < 1
+    _wait(lambda: 0 <= gauge.grown < 1, "first frame")
     set_reduced_motion(True)
     try:
         gauge.set_score(80)
@@ -193,8 +222,8 @@ def test_terminal_types_but_text_is_complete_at_once() -> None:
     _spin(0.03)
     assert line.text() == "yolo detect train data=x.yaml"
     height = line.heightForWidth(150)
-    _spin(0.5)
-    assert line._typed == len(line.text()) and line.heightForWidth(150) == height     # the page does not jump
+    _wait(lambda: line._typed == len(line.text()), "end of the typing")
+    assert line.heightForWidth(150) == height     # the page does not jump
     from PySide6.QtWidgets import QLabel
     assert height >= QLabel.heightForWidth(line, 150) > 0       # nothing is cut off
     line._cursor = True
@@ -207,13 +236,12 @@ def test_terminal_types_but_text_is_complete_at_once() -> None:
 def test_toast_slides_in_and_leaves(window: MainWindow) -> None:
     window._show_banner(("gui.banner.finished", {"name": "x", "count": 1, "errors": 0, "score": 50}))
     toast: Toast = window.toast
-    _spin(0.8)
+    _wait(lambda: _ended(toast._slide), "way in")
     assert toast.isVisible() and toast.geometry().right() < window.centralWidget().width()
     assert toast.y() >= window.top_bar.height()                # never over the theme switch and the buttons
     toast.action.click()
     assert window._banner_message is None and window.pages.currentIndex() == NAV_INDEX["results"]
-    _spin(0.8)
-    assert not toast.isVisible()
+    _wait(lambda: not toast.isVisible(), "way out")
     window._status("gui.status.copied_path")
     assert toast.isVisible() and not toast.action.isVisible()
 
@@ -230,7 +258,7 @@ def test_settings_slide_over_the_window_and_close_by_a_click_beside_them(window:
             seen.append(dialog.drawer.isAncestorOf(window.focusWidget()))
         QTest.mouseClick(dialog, Qt.MouseButton.LeftButton, pos=QPoint(20, 300))
 
-    QTimer.singleShot(700, look)
+    _when_open(window, look)
     window.open_settings()
     assert seen[0] == (False, True, 420, True, False) and all(seen[1:]) and len(seen) == 13
     assert window._settings_dialog is None and window.shortcuts["start"].isEnabled()
@@ -240,8 +268,8 @@ def test_scan_shows_the_stages(window: MainWindow) -> None:
     overlay = window.overlay
     overlay.show_running("x", 0.0)
     overlay.set_progress(0.5, "…", "leakage")
-    _spin(0.4)
-    assert overlay._hits and [key for key, _ in overlay._stages].index("leakage") == 4
+    _wait(lambda: bool(overlay._hits), "first box found")
+    assert [key for key, _ in overlay._stages].index("leakage") == 4
     assert overlay._card().contains(overlay.cancel_button.geometry().toRectF())
     overlay.grab()
     overlay.dismiss()
@@ -272,8 +300,8 @@ def test_double_click_on_settings_leaves_them_open_and_focus_returns(window: Mai
         seen.append(window._settings_dialog._result is None and window._settings_dialog._shade == 1.0)
         window._settings_dialog.accept()
 
-    QTimer.singleShot(120, second_click)
-    QTimer.singleShot(1200, look)
+    QTimer.singleShot(0, second_click)                          # the drawer has just begun to slide in
+    _when_open(window, look)
     window.open_settings()
     assert seen == [True] and window.focusWidget() is field
 
@@ -298,7 +326,7 @@ def test_wheel_over_the_message_and_the_start_bar_scrolls_the_page(window: MainW
     window.resize(1500, 560)
     window._go(NAV_INDEX["algorithms"])
     window._status("gui.status.report_written", path="C:/" + "folder/" * 40 + "report.html")
-    _spin(0.9)
+    _wait(lambda: _ended(window.toast._slide), "way in")
     bar = window.pages.currentWidget().verticalScrollBar()
     assert window.toast.label.text().endswith("report.html") and "folder" in window.toast.label.toolTip()
     for widget in (window.toast.label, window.dashboard.dock_info):

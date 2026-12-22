@@ -656,3 +656,15 @@ def test_logo_fills_the_sidebar_between_its_margins() -> None:
     assert picture.width() == round(width * logo.devicePixelRatioF())      # sharp under QT_SCALE_FACTOR too
     assert picture.height() == pytest.approx(picture.width() * source.height() / source.width(), abs=1)
     window.close()
+
+
+def test_figures_start_empty_not_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Growing starts from 0 at once: no frame shows the full ring before it grows."""
+    from searchingtih.gui.widgets import gauges
+    monkeypatch.setattr(gauges, "reduced_motion", lambda: False)
+    ring = gauges.Gauge(LIGHT_UI)
+    ring.show()
+    ring.grown = 1.0
+    ring.grow()
+    assert ring.grown == 0.0
+    ring.close()

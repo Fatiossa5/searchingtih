@@ -7,7 +7,15 @@ gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 
 **[⬇ Windows ve Linux uygulamasını indir](https://github.com/Fatiossa5/searchingtih/releases/latest)** — Python kurulumu gerekmez.
 
+**Hızlı başlangıç**
+
+1. Arşivi çıkarın ve `Searchingtih` klasöründeki uygulamayı açın (Windows: `Searchingtih.exe`, Linux: `./Searchingtih`).
+2. Veri setinizin ana klasörünü (içinde `train/`, `valid/` ya da `images/`, `labels/` olan) pencereye sürükleyin.
+3. **Analizi Başlat**'a basın; hazırlık puanı ve öneriler **Sonuçlar** sekmesinde açılır.
+
 ![Sonuçlar ekranı](docs/images/results_tr.png)
+
+*Örnek: puan 88, ama 2 öncelikli öneri olduğu için düzey "Neredeyse hazır".*
 
 ## Ekran görüntüleri
 
@@ -15,11 +23,11 @@ gerekçeli öneriler üreten masaüstü/komut satırı aracı.
 
 | Basit Analiz | Algoritmalar |
 |---|---|
-| ![Basit Analiz: eğitim önerileri ve sınıf bazında görsel/etiket sayıları](docs/images/basic_tr.png) | ![Algoritma seçimi ve parametreler](docs/images/algorithms_tr.png) |
+| ![Basit Analiz: eğitim önerileri, eğitim komutu ve split bazında görsel/etiket sayıları](docs/images/basic_tr.png) | ![Algoritma seçimi ve parametreler](docs/images/algorithms_tr.png) |
 
-| Doğrulama |
-|---|
-| ![Doğrulama: hatalı etiket satırları dosya ve satır numarasıyla](docs/images/validation_tr.png) |
+| Doğrulama | Görüş ve Öneriler |
+|---|---|
+| ![Doğrulama: hatalı etiket satırları dosya ve satır numarasıyla](docs/images/validation_tr.png) | ![Görüş ve Öneriler: konu, yıldız, mesaj ve dosya eki](docs/images/feedback_tr.png) |
 
 ## Amaç ve temel ilke
 
@@ -121,7 +129,7 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
 - **Model ve parametre önerisi:** YOLO11 (veya YOLOv8) model boyutu, `imgsz`, batch (GPU belleği
   verilirse kesin değer, verilmezse aralık), epoch aralığı, patience ve varsayılandan farklı Ultralytics
   argümanları; her karar gerekçesiyle gösterilir. Bu öneriler kural tabanlı bir **başlangıç noktasıdır**,
-  en iyi sonucun garantisi değildir. Basit Analiz sayfasındaki **Eğitim komutunu kopyala** düğmesi bu
+  en iyi sonucun garantisi değildir. Basit Analiz ve Sonuçlar sayfalarındaki **Eğitim komutunu kopyala** düğmesi bu
   önerilerle hazır bir `yolo detect train …` komutunu panoya kopyalar (epoch = önerilen aralığın üst ucu;
   GPU belleği verilmediyse `batch=-1`). Kabuğun yorumlayabileceği karakter (`$ % ! ( ) & ; | < > ' "` vb.)
   içeren bir veri seti yolu yerine `DATASET_FOLDER/data.yaml` yer tutucusu yazılır; böyle bir değer içeren
@@ -130,7 +138,7 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   100'den başlar; öncelikli, geliştirme ve bilgi amaçlı öneriler, geçersiz kutular, eğitimde atlanacak dosyalar,
   sınıf dengesizliği, az örnekli sınıflar, sızıntı, split dağılım farkı, eksik `valid` split'i ve az görsel
   her biri üst sınırlı bir ceza düşer. Düzeyler: Eğitime hazır (≥ 85), Neredeyse hazır (≥ 65), Biraz daha
-  iyileştirilebilir (≥ 40), Önce düzeltme gerekiyor; öncelikli bir öneri varsa puan en fazla "Neredeyse hazır" olur.
+  iyileştirilebilir (≥ 40), Önce düzeltme gerekiyor; öncelikli bir öneri varsa düzey en fazla "Neredeyse hazır" olur.
   Tüm ağırlıklar ve eşikler `rules.yaml` dosyasının `readiness:` bölümündedir. Puan ve nedenleri Sonuçlar
   sayfasında, geçmiş listesinde, CLI çıktısında, JSON dışa aktarımında ve HTML raporun başında görünür.
 - **Son analizden bu yana:** aynı veri seti daha önce analiz edildiyse Sonuçlar sayfası etiket dosyası, nesne,
@@ -164,14 +172,19 @@ algoritmalar ve rapor aynı şekilde çalışır. Kullanılan format Veri Setler
   (`pedestrian=person`) tanımlanabilir.
 - **Arayüz dili:** Türkçe ve İngilizce (GUI, rapor ve CLI).
 
-## Kurulum
+## Kaynak koddan kurulum
 
-Gereksinim: **Python 3.10 veya üzeri**.
+Hazır uygulamayı indirdiyseniz bu bölümü atlayın. Komut satırı ve UMAP algoritması hazır uygulamada yoktur; onlar
+için buradan kurun. Gereksinim: **Python 3.10 veya üzeri**.
+
+```bash
+git clone https://github.com/Fatiossa5/searchingtih.git
+```
 
 Windows (PowerShell):
 
 ```powershell
-cd <proje-klasörü>
+cd searchingtih
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[gui]"
@@ -182,7 +195,7 @@ python -m pip install -e ".[gui,umap]"
 Linux / macOS:
 
 ```bash
-cd <proje-klasörü>
+cd searchingtih
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[gui]"
@@ -207,7 +220,7 @@ python -m searchingtih
 Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım metni yazdırılır).
 
 - **Sekmeler (üst çubuk):** Veri Setleri, Basit Analiz, Doğrulama, Algoritmalar, Sonuçlar, Karşılaştır, Raporlar.
-- **Başlangıç:** hiç veri seti yokken karşılama ekranı açılır; klasör `+` düğmesiyle, `Ctrl+O` ile ya da
+- **Başlangıç:** hiç veri seti yokken karşılama ekranı açılır; klasör `+` ya da **Veri Seti Yükle** düğmesiyle, `Ctrl+O` ile ya da
   pencereye **sürükle-bırak** ile eklenir. Sonuç sayfaları, gösterilecek bir şey yokken ne yapılacağını
   söyleyen bir boş durum gösterir (klasör ekle / analiz et).
 - **Geçmiş (sol liste):** analiz edilen setler oturumlar arasında hatırlanır. Her satırda özet
@@ -222,6 +235,10 @@ Argümansız çalıştırma arayüzü açar (PySide6 kurulu değilse yardım met
   seçimi kaldırır ve parametrelerini gösterir. Kartta ne zaman işe yaradığı ve bir bulgusunun ne anlama geldiği
   yazar; paketi kurulu olmayan algoritmada kurulum komutu gösterilir. Kartlar, parametreler ve **Analizi Başlat**
   düğmesi tek ekrana sığar; düğme küçük pencerede de altta sabit kalır.
+- **Sonuçlar sayfası:** üstte hazırlık puanı (halka), puanı en çok düşüren nedenler, nesne boyutu payları ve temel
+  sayılar; altında sınıf dağılımı (halka / çubuk), algoritmaların bulgu sayısı ve süresi ile sonuç tablosu. En altta
+  sekmeler vardır: Öneriler, Model önerisi, Konum ve boyut, Görsel başına nesne sayısı, Veri sızıntısı. Önerilerdeki
+  dosya adına tıklamak dosyayı klasörde gösterir; dosya listesi kopyalanabilir veya dışa aktarılabilir.
 - **Tablolar:** bulgu tablolarında sağ tık ile **Satırı kopyala**, **Dosya yolunu kopyala**, **Klasörde göster**.
   Doğrulama sayfasında dosya adı/açıklamada arama, bulgu kodu, önem düzeyi ve split filtreleri bulunur;
   filtrelenmiş satırların tamamı CSV olarak ya da dosya listesi (`.txt`, satır başına bir dosya) olarak
@@ -267,7 +284,8 @@ Windows'ta `%LOCALAPPDATA%\Searchingtih\cache`, Linux'ta genellikle `~/.local/sh
   görsel olmayan dosyaların boyutu ve değişiklik zamanı, görsellerin **yalnızca adı** (görseller açılmaz,
   boyutları bile okunmaz).
 - Dosyalar değiştiyse set geçmişte "Dosyalar değişti" olarak işaretlenir ve sonuç sayfaları güncel olmadığını
-  söyler; tıklamak yeniden analiz eder. Eski sonuç "Son analizden bu yana" karşılaştırması için kullanılır.
+  söyler; tıklamak yeniden analiz eder (uygulama açılırken seçili olan set kendiliğinden yeniden analiz edilir).
+  Eski sonuç "Son analizden bu yana" karşılaştırması için kullanılır.
 - Biçim JSON + sıkıştırılmış `.npz` dizileridir (`allow_pickle=False`); **pickle kullanılmaz**. Bozuk kayıtlar
   sessizce silinip yeniden analiz edilir. En son kullanılan 30 set tutulur. Veri setine hiçbir şey yazılmaz.
 - Önbellek yalnızca masaüstü arayüzündedir; komut satırı her seferinde analiz eder.
@@ -391,7 +409,9 @@ Hazır derlenmiş sürümler [Releases](https://github.com/Fatiossa5/searchingti
 dosyasını çalıştırın. Bu dosya küçük bir başlatıcıdır: bir kez klasörünün içinden açıldıktan sonra masaüstüne
 ya da başka bir yere taşınabilir veya kopyalanabilir, uygulamayı yine bulur. Uygulamanın kendisi `app\`
 klasöründedir; `app\Searchingtih.exe` yanındaki `_internal` klasörü olmadan çalışmaz, bu yüzden onu tek başına
-taşımayın.
+taşımayın. Uygulama dijital olarak imzalı olmadığından Windows ilk açılışta "Windows kişisel bilgisayarınızı korudu"
+uyarısını gösterebilir: **Ek bilgi → Yine de çalıştır**. İndirdiğiniz dosyayı Releases sayfasındaki `SHA256SUMS.txt`
+ile doğrulayabilirsiniz (`Get-FileHash <dosya>`).
 
 **Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 ve sonrası):
 
@@ -439,7 +459,8 @@ searchingtih/
 ├── i18n/          # tr.json / en.json çevirileri
 └── cli.py         # komut satırı
 tests/             # pytest testleri
-packaging/         # PyInstaller spec ve derleme betiği
+packaging/         # PyInstaller spec, derleme betikleri, geri bildirim betiği (feedback_service/)
+docs/              # arayüz tasarım yönergeleri ve ekran görüntüleri
 ```
 
 Bağımlılık yönü: `gui → report → core` ve `cli → report → core`. `core` hiçbir zaman `gui`, `PySide6`
@@ -489,7 +510,8 @@ bunları `i18n` ile çevirir.
 - **PDF rapor yok**; yalnızca HTML rapor üretilir.
 - **Windows Defender:** bir klasör ilk kez okunurken gerçek zamanlı tarama çok sayıda küçük etiket dosyası
   nedeniyle analizi belirgin biçimde yavaşlatabilir; sonraki çalıştırmalar daha hızlıdır.
-- `umap` algoritması `umap-learn` kurulu değilse çalışmaz (raporda belirtilir).
+- `umap` algoritması `umap-learn` kurulu değilse çalışmaz (raporda belirtilir). Hazır derlenmiş Windows/Linux
+  uygulamasında bu paket yoktur; UMAP için Python kurulumunu kullanın.
 - `rules.yaml` eşikleri (hazırlık puanı ağırlıkları dahil) yalnızca paket içindeki dosya düzenlenerek
   değiştirilebilir; CLI/ayar dosyası üzerinden başka bir kural dosyası verilemez.
 - **Log dosyası:** masaüstü uygulaması uyarı ve hataları `~/.searchingtih/searchingtih.log` dosyasına yazar.

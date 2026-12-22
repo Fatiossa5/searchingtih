@@ -58,6 +58,7 @@ class _Grow(QWidget):
         if reduced_motion() or not self.isVisible():
             self._on_growth(1.0)
         else:
+            self._on_growth(0.0)       # the first frame would otherwise show the full figure
             self._growth.start()
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API

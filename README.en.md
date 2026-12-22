@@ -7,7 +7,16 @@ CreateML, CSV, TFRecord) **by reading label files only**, and produces reasoned 
 
 **[⬇ Download the Windows and Linux app](https://github.com/Fatiossa5/searchingtih/releases/latest)** — no Python installation needed.
 
+**Quick start**
+
+1. Extract the archive and open the app in the `Searchingtih` folder (Windows: `Searchingtih.exe`, Linux: `./Searchingtih`).
+2. The app starts in Turkish: click the gear icon at the top right and choose **English** under "Arayüz dili".
+3. Drag the main folder of your dataset (the one containing `train/`, `valid/` or `images/`, `labels/`) onto the window.
+4. Press **Start Analysis**; the readiness score and recommendations open on the **Results** tab.
+
 ![Results page](docs/images/results_en.png)
+
+*Example: the score is 88, but 2 priority recommendations keep the level at "Almost ready".*
 
 ## Screenshots
 
@@ -15,11 +24,11 @@ CreateML, CSV, TFRecord) **by reading label files only**, and produces reasoned 
 
 | Basic Analysis | Algorithms |
 |---|---|
-| ![Basic Analysis: training advice and images/labels per class](docs/images/basic_en.png) | ![Algorithm selection and parameters](docs/images/algorithms_en.png) |
+| ![Basic Analysis: training advice, training command and images/labels per split](docs/images/basic_en.png) | ![Algorithm selection and parameters](docs/images/algorithms_en.png) |
 
-| Validation |
-|---|
-| ![Validation: invalid label lines with file and line number](docs/images/validation_en.png) |
+| Validation | Feedback |
+|---|---|
+| ![Validation: invalid label lines with file and line number](docs/images/validation_en.png) | ![Feedback: topic, stars, message and attachments](docs/images/feedback_en.png) |
 
 ## Purpose and core principle
 
@@ -122,7 +131,7 @@ analysis, algorithm and the report work the same way. The format used is shown o
 - **Model and parameter advice:** YOLO11 (or YOLOv8) model size, `imgsz`, batch (exact value if GPU memory is
   given, otherwise a range), epoch range, patience and Ultralytics arguments that differ from the defaults;
   every decision is shown with its reason. This advice is a rule-based **starting point**, not a guarantee of the
-  best result. The **Copy training command** button on the Basic Analysis page copies a ready
+  best result. The **Copy training command** button on the Basic Analysis and Results pages copies a ready
   `yolo detect train …` command with this advice to the clipboard (epochs = upper end of the suggested range;
   `batch=-1` when no GPU memory is given). A dataset path containing characters a shell could interpret
   (`$ % ! ( ) & ; | < > ' "` etc.) is replaced by the placeholder `DATASET_FOLDER/data.yaml`; settings with
@@ -164,14 +173,19 @@ analysis, algorithm and the report work the same way. The format used is shown o
   (`pedestrian=person`) can be defined.
 - **Languages:** Turkish and English (GUI, report and CLI).
 
-## Installation
+## Installing from source
 
-Requirement: **Python 3.10 or newer**.
+Skip this section if you downloaded the ready-made app. The command line and the UMAP algorithm are not part of that
+app; install from source to use them. Requirement: **Python 3.10 or newer**.
+
+```bash
+git clone https://github.com/Fatiossa5/searchingtih.git
+```
 
 Windows (PowerShell):
 
 ```powershell
-cd <project-folder>
+cd searchingtih
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[gui]"
@@ -182,7 +196,7 @@ python -m pip install -e ".[gui,umap]"
 Linux / macOS:
 
 ```bash
-cd <project-folder>
+cd searchingtih
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[gui]"
@@ -206,7 +220,7 @@ python -m searchingtih
 Running without arguments opens the app (if PySide6 is not installed the help text is printed).
 
 - **Tabs (top bar):** Datasets, Basic Analysis, Validation, Algorithms, Results, Compare, Reports.
-- **Getting started:** with no dataset loaded a welcome screen opens; folders are added with the `+` button,
+- **Getting started:** with no dataset loaded a welcome screen opens; folders are added with the `+` or **Load Dataset** button,
   `Ctrl+O` or by **dragging and dropping** them onto the window. Result pages show an empty state that says what
   to do while there is nothing to show (add a folder / analyse).
 - **History (left list):** analysed datasets are remembered between sessions. Each row shows a summary (image,
@@ -221,6 +235,11 @@ Running without arguments opens the app (if PySide6 is not installed the help te
   shows its parameters. The card says when the algorithm helps and what one of its findings means; an algorithm
   whose package is not installed shows the install command. Cards, parameters and the **Start Analysis** button fit
   on one screen; in a small window the button stays fixed at the bottom.
+- **Results page:** at the top the readiness score (ring), the reasons that lower it most, the object size shares and
+  the key counts; below them the class distribution (donut / bars), the number of findings and the duration of each
+  algorithm, and the results table. At the bottom are tabs: Recommendations, Model suggestion, Position and size,
+  Objects per image, Data leakage. Clicking a file name in a recommendation shows the file in its folder; the file
+  list can be copied or exported.
 - **Tables:** right-click a findings table for **Copy row**, **Copy file path**, **Show in folder**. The Validation
   page has a search over file names/descriptions and filters by finding code, severity and split; every filtered
   row can be exported as CSV or as a file list (`.txt`, one file per line).
@@ -265,7 +284,7 @@ The app stores the result of every analysis in the per-user data folder (`cache/
   of the dataset root: size and modification time of non-image files, **only the name** of images (images are
   never opened, not even stat-ed).
 - If files changed, the dataset is marked "Files changed" in the history and the result pages say it is out of
-  date; clicking it analyses again. The old result is used for the "Since the last analysis" comparison.
+  date; clicking it analyses again (the dataset selected when the app starts is analysed again automatically). The old result is used for the "Since the last analysis" comparison.
 - The format is JSON plus compressed `.npz` arrays (`allow_pickle=False`); **no pickle**. Corrupt entries are
   deleted and the dataset is analysed again. The 30 most recently used datasets are kept. Nothing is written into
   the dataset.
@@ -389,7 +408,9 @@ Prebuilt versions are on the [Releases](https://github.com/Fatiossa5/searchingti
 **Windows:** extract `Searchingtih-vX.Y.Z-windows-x64.zip` and run `Searchingtih\Searchingtih.exe`. That file is
 a small launcher: once it has been opened from inside its folder it can be moved or copied anywhere (e.g. to the
 desktop) and still finds the application. The application itself is in `app\`; `app\Searchingtih.exe` does not
-run without the `_internal` folder next to it, so do not move it on its own.
+run without the `_internal` folder next to it, so do not move it on its own. The app is not digitally signed, so
+Windows may show "Windows protected your PC" the first time: choose **More info → Run anyway**. You can check your
+download against `SHA256SUMS.txt` on the Releases page (`Get-FileHash <file>`).
 
 **Linux** (x86_64, glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 and newer):
 
@@ -437,7 +458,8 @@ searchingtih/
 ├── i18n/          # tr.json / en.json translations
 └── cli.py         # command line
 tests/             # pytest tests
-packaging/         # PyInstaller spec and build script
+packaging/         # PyInstaller spec, build scripts, feedback script (feedback_service/)
+docs/              # interface design guides and screenshots
 ```
 
 Dependency direction: `gui → report → core` and `cli → report → core`. `core` never imports `gui`, `PySide6` or
@@ -485,7 +507,8 @@ carried as keys (`SearchingtihError(key, …)`, `Issue(code, …)`) and translat
 - **No PDF report**; only HTML reports are produced.
 - **Windows Defender:** when a folder is read for the first time, real-time scanning of many small label files
   can slow the analysis noticeably; later runs are faster.
-- The `umap` algorithm does not run unless `umap-learn` is installed (the report says so).
+- The `umap` algorithm does not run unless `umap-learn` is installed (the report says so). The prebuilt
+  Windows/Linux app does not include this package; use the Python installation for UMAP.
 - `rules.yaml` thresholds (including the readiness score weights) can only be changed by editing the packaged
   file; no other rules file can be passed via the CLI or the settings file.
 - **Log file:** the desktop app writes warnings and errors to `~/.searchingtih/searchingtih.log`.

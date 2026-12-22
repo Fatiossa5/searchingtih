@@ -5,6 +5,14 @@
 # Usage: bash packaging/linux/smoke_test.sh dist/Searchingtih/Searchingtih
 set -euo pipefail
 
+# The feedback page sends over HTTPS: Qt's OpenSSL plugin and OpenSSL itself must be in the package.
+for library in 'libqopensslbackend.so*' 'libssl.so*' 'libcrypto.so*'; do
+    if [ -z "$(find "$(dirname "$1")" -name "$library" -print -quit)" ]; then
+        echo "::error::$library is missing from the package: feedback could not be sent" >&2
+        exit 1
+    fi
+done
+
 log="$(mktemp)"
 "$1" >"$log" 2>&1 &
 pid=$!

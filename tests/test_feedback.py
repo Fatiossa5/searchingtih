@@ -1084,3 +1084,9 @@ def test_file_deleted_while_sending_is_no_error(window: MainWindow, tmp_path: Pa
     mailbox.gate.set()
     _wait(lambda: not window.feedback_sender.busy, "answer")
     assert window.feedback_page._done.isVisibleTo(window.feedback_page)
+
+
+def test_https_is_available() -> None:
+    """Qt finds a TLS library on this system (OpenSSL on Linux, Schannel on Windows)."""
+    from PySide6.QtNetwork import QSslSocket
+    assert QSslSocket.supportsSsl(), QSslSocket.availableBackends()
